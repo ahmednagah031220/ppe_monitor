@@ -1,0 +1,45 @@
+# ----------------------------
+# Environment and config
+# ----------------------------
+.env
+.env.*
+*.local
+*.env.local
+*.env.development
+*.env.production
+*.env.test
+server/.env
+src/.env
+
+# ----------------------------
+# OS & system files
+# ----------------------------
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Icon?
+Desktop.ini
+
+# ----------------------------
+# IDE/editor settings
+# ----------------------------
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ----------------------------
+# Node.js dependencies
+# ----------------------------
+node_modules/
+.pnpm-store/
+.pnp.*
+.yarn/*
+!.yarn/releases
+!.yarn/plugins
+!.yarn/sdks
+!.yarn/versions
