@@ -121,7 +121,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
 /**
  * Logout
  */
-router.post('/logout', (_req: Request, res: Response): void => {
+router.post('/logout', authenticate, (_req: Request, res: Response): void => {
   res.clearCookie('access_token', COOKIE_OPTIONS)
   res.json({ message: 'Logged out' })
 })
