@@ -5,7 +5,7 @@ import bcrypt from 'bcrypt';
 
 const router = Router();
 
-/* 
+/**
   * @swagger
   * /api/users:
   *   post:
