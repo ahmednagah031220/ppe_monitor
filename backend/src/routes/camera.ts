@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
-import pool from '../config/db.js'
 import { authenticate, authorize } from '../middleware/auth.js'
+import { createCamera, getCameras, getCamera, updateCamera, deleteCamera } from '../controllers/cameraController.js'
 
 const router = Router()
 
@@ -34,31 +34,7 @@ const router = Router()
  *       400:
  *         description: Bad request
  */
-router.post('/', authenticate, authorize('admin'), async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { zone_id, name, ip_address, status } = req.body
-
-    if (!zone_id || !name) {
-      res.status(400).json({ error: 'zone_id and name are required' })
-      return
-    }
-
-    const { rows } = await pool.query(
-      `INSERT INTO camera (zone_id, name, ip_address, status)
-       VALUES ($1, $2, $3, COALESCE($4, 'active'))
-       RETURNING *`,
-      [zone_id, name, ip_address ?? null, status ?? null]
-    )
-
-    res.status(201).json(rows[0])
-  } catch (err: any) {
-    if (err.code === '23503') {
-      res.status(404).json({ error: 'Zone not found' })
-      return
-    }
-    res.status(500).json({ error: err.message })
-  }
-})
+router.post('/', authenticate, authorize('admin'), createCamera)
 
 /**
  * @swagger
@@ -80,24 +56,7 @@ router.post('/', authenticate, authorize('admin'), async (req: Request, res: Res
  *       500:
  *         description: Server error
  */
-router.get('/', authenticate, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { zone_id } = req.query
-
-    const { rows } = await pool.query(
-      `SELECT c.*, z.name AS zone_name
-       FROM camera c
-       JOIN zone z ON z.id = c.zone_id
-       ${zone_id ? 'WHERE c.zone_id = $1' : ''}
-       ORDER BY c.installed_at DESC`,
-      zone_id ? [zone_id] : []
-    )
-
-    res.json(rows)
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-})
+router.get('/', authenticate, getCameras)
 
 /**
  * @swagger
@@ -120,26 +79,7 @@ router.get('/', authenticate, async (req: Request, res: Response): Promise<void>
  *       404:
  *         description: Camera not found
  */
-router.get('/:id', authenticate, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT c.*, z.name AS zone_name
-       FROM camera c
-       JOIN zone z ON z.id = c.zone_id
-       WHERE c.id = $1`,
-      [req.params.id]
-    )
-
-    if (!rows.length) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-})
+router.get('/:id', authenticate, getCamera)
 
 /**
  * @swagger
@@ -177,31 +117,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response): Promise<vo
  *       404:
  *         description: Camera not found
  */
-router.put('/:id', authenticate, authorize('admin'), async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { zone_id, name, ip_address, status } = req.body
-
-    const { rows } = await pool.query(
-      `UPDATE camera
-       SET zone_id    = COALESCE($1, zone_id),
-           name       = COALESCE($2, name),
-           ip_address = COALESCE($3, ip_address),
-           status     = COALESCE($4, status)
-       WHERE id = $5
-       RETURNING *`,
-      [zone_id, name, ip_address, status, req.params.id]
-    )
-
-    if (!rows.length) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-})
+router.put('/:id', authenticate, authorize('admin'), updateCamera)
 
 /**
  * @swagger
@@ -224,26 +140,6 @@ router.put('/:id', authenticate, authorize('admin'), async (req: Request, res: R
  *       404:
  *         description: Camera not found
  */
-router.delete('/:id', authenticate, authorize('admin'), async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rowCount } = await pool.query(
-      `DELETE FROM camera WHERE id = $1`,
-      [req.params.id]
-    )
-
-    if (!rowCount) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    res.json({ message: 'Camera deleted' })
-  } catch (err: any) {
-    if (err.code === '23503') {
-      res.status(409).json({ error: 'Camera has violations attached, remove them first' })
-      return
-    }
-    res.status(500).json({ error: err.message })
-  }
-})
+router.delete('/:id', authenticate, authorize('admin'), deleteCamera)
 
 export default router
