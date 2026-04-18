@@ -46,6 +46,30 @@ router.post('/', authenticate, async (req: Request, res: Response): Promise<void
       return
     }
 
+    const dedupWindowSeconds = Number(process.env.DEDUP_WINDOW_SECONDS) || 30
+
+    const { rows: duplicates } = await pool.query(
+      `SELECT v.id
+       FROM violation v
+       JOIN camera c ON c.id = v.camera_id
+       WHERE c.zone_id = (
+           SELECT zone_id FROM camera WHERE id = $1
+       )
+       AND v.violation_type = $2
+       AND v.camera_id     != $1
+       AND v.occurred_at    > NOW() - ($3 * INTERVAL '1 second')
+       LIMIT 1`,
+      [camera_id, violation_type, dedupWindowSeconds]
+    )
+
+    if (duplicates.length) {
+      res.status(409).json({
+        error: 'Duplicate violation detected from another camera in the same zone',
+        duplicate_id: duplicates[0].id,
+      })
+      return
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO violation (camera_id, violation_type, snapshot_url, severity, occurred_at)
        VALUES ($1, $2, $3, COALESCE($4, 'medium'), COALESCE($5, NOW()))
