@@ -214,6 +214,13 @@ router.put("/:id", authenticate, authorize("admin"), async (req: Request, res: R
  *         description: User not found
  */
 router.delete("/:id", authenticate, authorize("admin"), async (req: Request, res: Response): Promise<void> => {
+  const { rows } = await pool.query(`SELECT id FROM "user" WHERE id = $1`, [req.params.id]);
+
+  if (!rows.length) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+  
   try {
     await pool.query(`DELETE FROM "user" WHERE id = $1`, [req.params.id]);
     res.json({ message: "User deleted" });
