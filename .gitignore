@@ -12,6 +12,18 @@ server/.env
 src/.env
 
 # ----------------------------
+# Build output
+# ----------------------------
+dist/
+build/
+out/
+.next/
+.nuxt/
+.svelte-kit/
+.angular/
+
+
+# ----------------------------
 # OS & system files
 # ----------------------------
 .DS_Store
