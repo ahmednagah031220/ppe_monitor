@@ -66,3 +66,9 @@ node_modules/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# ----------------------------
+# Specials
+# ----------------------------
+migrations/
+.cursor/
