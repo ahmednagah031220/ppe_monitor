@@ -1,21 +1,22 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
+import type { CameraDto } from '../../../shared/dto.js'
 
 
 export const createCamera = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { zone_id, name, ip_address, status } = req.body
+    const { zone_id, name, rtsp_url, inference_fps, status } = req.body
 
-    if (!zone_id || !name) {
-      res.status(400).json({ error: 'zone_id and name are required' })
+    if (!name) {
+      res.status(400).json({ error: 'name is required' })
       return
     }
 
-    const { rows } = await pool.query(
-      `INSERT INTO camera (zone_id, name, ip_address, status)
-       VALUES ($1, $2, $3, COALESCE($4, 'active'))
+    const { rows } = await pool.query<CameraDto>(
+      `INSERT INTO camera (zone_id, name, rtsp_url, inference_fps, status)
+       VALUES ($1, $2, $3, COALESCE($4, 1), COALESCE($5, 'active'))
        RETURNING *`,
-      [zone_id, name, ip_address ?? null, status ?? null]
+      [zone_id ?? null, name, rtsp_url ?? null, inference_fps ?? null, status ?? null]
     )
 
     res.status(201).json(rows[0])
@@ -30,15 +31,27 @@ export const createCamera = async (req: Request, res: Response): Promise<void> =
 
 export const getCameras = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { zone_id } = req.query
+    const { zone_id, status } = req.query
+    const conditions: string[] = []
+    const params: string[] = []
 
-    const { rows } = await pool.query(
+    if (zone_id) {
+      params.push(String(zone_id))
+      conditions.push(`c.zone_id = $${params.length}`)
+    }
+    if (status) {
+      params.push(String(status))
+      conditions.push(`c.status = $${params.length}`)
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+
+    const { rows } = await pool.query<CameraDto>(
       `SELECT c.*, z.name AS zone_name
        FROM camera c
-       JOIN zone z ON z.id = c.zone_id
-       ${zone_id ? 'WHERE c.zone_id = $1' : ''}
-       ORDER BY c.installed_at DESC`,
-      zone_id ? [zone_id] : []
+       LEFT JOIN zone z ON z.id = c.zone_id
+       ${where}
+       ORDER BY c.created_at DESC`,
+      params
     )
 
     res.json(rows)
@@ -49,10 +62,10 @@ export const getCameras = async (req: Request, res: Response): Promise<void> => 
 
 export const getCamera = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<CameraDto>(
       `SELECT c.*, z.name AS zone_name
        FROM camera c
-       JOIN zone z ON z.id = c.zone_id
+       LEFT JOIN zone z ON z.id = c.zone_id
        WHERE c.id = $1`,
       [req.params.id]
     )
@@ -70,17 +83,18 @@ export const getCamera = async (req: Request, res: Response): Promise<void> => {
 
 export const updateCamera = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { zone_id, name, ip_address, status } = req.body
+    const { zone_id, name, rtsp_url, inference_fps, status } = req.body
 
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<CameraDto>(
       `UPDATE camera
        SET zone_id    = COALESCE($1, zone_id),
            name       = COALESCE($2, name),
-           ip_address = COALESCE($3, ip_address),
-           status     = COALESCE($4, status)
-       WHERE id = $5
+           rtsp_url   = COALESCE($3, rtsp_url),
+           inference_fps = COALESCE($4, inference_fps),
+           status     = COALESCE($5, status)
+       WHERE id = $6
        RETURNING *`,
-      [zone_id, name, ip_address, status, req.params.id]
+      [zone_id, name, rtsp_url, inference_fps, status, req.params.id]
     )
 
     if (!rows.length) {
@@ -106,12 +120,8 @@ export const deleteCamera = async (req: Request, res: Response): Promise<void> =
       return
     }
 
-    res.json({ message: 'Camera deleted' })
+    res.status(204).send()
   } catch (err: any) {
-    if (err.code === '23503') {
-      res.status(409).json({ error: 'Camera has violations attached, remove them first' })
-      return
-    }
     res.status(500).json({ error: err.message })
   }
 }

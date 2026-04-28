@@ -1,6 +1,7 @@
-import Router from 'express'
-import { authenticate, authorize } from '../middleware/auth.js'
+import { Router } from 'express'
+import { authenticate, authenticateJwtOrInternalApiSecret, authorize } from '../middleware/auth.js'
 import { createZone, getZones, getZoneById, updateZone, deleteZone } from '../controllers/zoneController.js'
+import { validateCreateZone, validateUpdateZone } from '../middleware/validate.js'
 
 const router = Router()
 
@@ -32,7 +33,7 @@ const router = Router()
   *       400:
   *         description: Bad request
  */
-router.post('/', authenticate, authorize('admin'), createZone)
+router.post('/', authenticate, authorize('admin'), validateCreateZone, createZone)
 
 /**
  * @swagger
@@ -48,7 +49,7 @@ router.post('/', authenticate, authorize('admin'), createZone)
  *       500:
  *         description: Server error
  */
-router.get('/', authenticate, getZones)
+router.get('/', authenticateJwtOrInternalApiSecret, getZones)
 
 /**
  * @swagger
@@ -109,7 +110,7 @@ router.get('/:id', authenticate, getZoneById)
  *       404:
  *         description: Zone not found
  */
-router.put('/:id', authenticate, authorize('admin'), updateZone)
+router.put('/:id', authenticate, authorize('admin'), validateUpdateZone, updateZone)
 
 /**
  * @swagger
