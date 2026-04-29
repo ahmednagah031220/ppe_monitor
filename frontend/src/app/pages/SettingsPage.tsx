@@ -1,34 +1,68 @@
-import { useState } from "react";
-import { Settings, Shield, Camera, Users, Bell } from "lucide-react";
+import { Bell, Camera, Settings, Shield, User, Users } from "lucide-react";
 import { Card } from "../components/ui/card";
-import { Button } from "../components/ui/button";
-import { Switch } from "../components/ui/switch";
-import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { Separator } from "../components/ui/separator";
-import { Badge } from "../components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
-import { toast } from "sonner";
+import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { useAuth } from "../components/AuthProvider";
+import { SettingsCamerasTab } from "../components/settings/SettingsCamerasTab";
+import { SettingsNotificationsTab } from "../components/settings/SettingsNotificationsTab";
+import { SettingsPpeTab } from "../components/settings/SettingsPpeTab";
+import { SettingsProfileTab } from "../components/settings/SettingsProfileTab";
+import { SettingsUsersTab } from "../components/settings/SettingsUsersTab";
+import { SettingsZonesTab } from "../components/settings/SettingsZonesTab";
+import { useSettingsAdminState } from "../hooks/useSettingsAdminState";
 
 export function SettingsPage() {
-  const [ppeSettings, setPpeSettings] = useState({
-    helmet: true,
-    vest: true,
-    gloves: true,
-    boots: false,
-    goggles: false,
-  });
+  const { token, user } = useAuth();
 
-  const handleSave = () => {
-    toast.success("Settings saved successfully!");
-  };
+  const isAdmin = user?.role === "admin";
+  const {
+    users,
+    inviteName,
+    setInviteName,
+    inviteEmail,
+    setInviteEmail,
+    inviteRole,
+    setInviteRole,
+    loadingUsers,
+    cameras,
+    zones,
+    loadingCameras,
+    loadingZones,
+    editingCameraId,
+    editingZoneId,
+    cameraForm,
+    setCameraForm,
+    zoneForm,
+    setZoneForm,
+    ppeZoneId,
+    setPpeZoneId,
+    webhooks,
+    loadingWebhooks,
+    editingWebhookId,
+    webhookForm,
+    setWebhookForm,
+    ppeSettings,
+    setPpeSettings,
+    activeCameras,
+    loadCamerasAndZones,
+    inviteSupervisor,
+    toggleUserActive,
+    resetPassword,
+    deleteManagedUser,
+    beginCreateCamera,
+    beginEditCamera,
+    saveCamera,
+    removeCamera,
+    beginCreateZone,
+    beginEditZone,
+    saveZone,
+    removeZone,
+    beginCreateWebhook,
+    beginEditWebhook,
+    saveWebhook,
+    toggleWebhookActive,
+    removeWebhook,
+    savePpeRules,
+  } = useSettingsAdminState({ token, isAdmin, currentUserId: user?.id });
 
   return (
     <div className="space-y-6">
@@ -40,294 +74,127 @@ export function SettingsPage() {
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Settings</h1>
           <p className="text-muted-foreground mt-1">
-            Configure system preferences and monitoring rules
+            {isAdmin
+              ? "Configure system preferences and monitoring rules"
+              : "View your profile. Only administrators can change cameras, zones, violations, or users."}
           </p>
         </div>
       </div>
 
-      <Tabs defaultValue="ppe" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-4 lg:w-auto">
-          <TabsTrigger value="ppe" className="gap-2">
-            <Shield className="size-4" />
-            <span className="hidden sm:inline">PPE Rules</span>
-          </TabsTrigger>
-          <TabsTrigger value="cameras" className="gap-2">
-            <Camera className="size-4" />
-            <span className="hidden sm:inline">Cameras</span>
-          </TabsTrigger>
-          <TabsTrigger value="users" className="gap-2">
-            <Users className="size-4" />
-            <span className="hidden sm:inline">Users</span>
-          </TabsTrigger>
-          <TabsTrigger value="notifications" className="gap-2">
-            <Bell className="size-4" />
-            <span className="hidden sm:inline">Notifications</span>
-          </TabsTrigger>
+      <Tabs defaultValue={isAdmin ? "ppe" : "profile"} key={isAdmin ? "admin-tabs" : "user-tabs"} className="space-y-6">
+        <TabsList className={`grid w-full ${isAdmin ? "grid-cols-5 lg:w-auto" : "grid-cols-1 max-w-xs"}`}>
+          {isAdmin ? (
+            <>
+              <TabsTrigger value="ppe" className="gap-2">
+                <Shield className="size-4" />
+                <span className="hidden sm:inline">PPE Rules</span>
+              </TabsTrigger>
+              <TabsTrigger value="cameras" className="gap-2">
+                <Camera className="size-4" />
+                <span className="hidden sm:inline">Cameras</span>
+              </TabsTrigger>
+              <TabsTrigger value="users" className="gap-2">
+                <Users className="size-4" />
+                <span className="hidden sm:inline">Users</span>
+              </TabsTrigger>
+              <TabsTrigger value="zones" className="gap-2">
+                <Shield className="size-4" />
+                <span className="hidden sm:inline">Zones</span>
+              </TabsTrigger>
+              <TabsTrigger value="notifications" className="gap-2">
+                <Bell className="size-4" />
+                <span className="hidden sm:inline">Notifications</span>
+              </TabsTrigger>
+            </>
+          ) : (
+            <TabsTrigger value="profile" className="gap-2">
+              <User className="size-4" />
+              Profile
+            </TabsTrigger>
+          )}
         </TabsList>
 
+        {!isAdmin ? <SettingsProfileTab user={user} /> : null}
+
         {/* PPE Rules Tab */}
-        <TabsContent value="ppe" className="space-y-6">
-          <Card className="p-6">
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold mb-2">Required PPE Equipment</h3>
-                <p className="text-sm text-muted-foreground">
-                  Configure which PPE items are mandatory for workers
-                </p>
-              </div>
-
-              <Separator />
-
-              <div className="space-y-4">
-                {Object.entries(ppeSettings).map(([key, value]) => (
-                  <div key={key} className="flex items-center justify-between p-4 rounded-lg border">
-                    <div className="flex items-center gap-4">
-                      <div className="p-2 rounded-lg bg-primary/10">
-                        <Shield className="size-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="font-semibold capitalize">{key}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {value ? "Required for all workers" : "Optional"}
-                        </p>
-                      </div>
-                    </div>
-                    <Switch
-                      checked={value}
-                      onCheckedChange={(checked) =>
-                        setPpeSettings((prev) => ({ ...prev, [key]: checked }))
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <Separator />
-
-              <div className="space-y-4">
-                <h4 className="font-semibold">Detection Sensitivity</h4>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label>Confidence Threshold (%)</Label>
-                    <Input type="number" defaultValue="85" min="0" max="100" />
-                    <p className="text-xs text-muted-foreground">
-                      Minimum confidence score to flag a violation
-                    </p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Detection Interval (seconds)</Label>
-                    <Input type="number" defaultValue="5" min="1" max="60" />
-                    <p className="text-xs text-muted-foreground">
-                      How often to check for PPE compliance
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <Button variant="outline">Reset to Default</Button>
-                <Button onClick={handleSave}>Save Changes</Button>
-              </div>
-            </div>
-          </Card>
-        </TabsContent>
+        {isAdmin ? (
+          <SettingsPpeTab
+            zones={zones}
+            ppeZoneId={ppeZoneId}
+            setPpeZoneId={setPpeZoneId}
+            ppeSettings={ppeSettings}
+            setPpeSettings={setPpeSettings}
+            loadCamerasAndZones={loadCamerasAndZones}
+            savePpeRules={savePpeRules}
+          />
+        ) : null}
 
         {/* Cameras Tab */}
-        <TabsContent value="cameras" className="space-y-6">
-          <Card className="p-6">
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold">Camera Management</h3>
-                  <p className="text-sm text-muted-foreground">
-                    Configure and monitor all connected cameras
-                  </p>
-                </div>
-                <Button>Add Camera</Button>
-              </div>
-
-              <Separator />
-
-              <div className="space-y-3">
-                {[
-                  { id: 1, name: "Camera 1 - Entrance", location: "Main Gate", status: "online" },
-                  { id: 2, name: "Camera 2 - Zone A", location: "Construction Area", status: "online" },
-                  { id: 3, name: "Camera 3 - Zone B", location: "Equipment Storage", status: "online" },
-                  { id: 4, name: "Camera 4 - Exit", location: "Exit Gate", status: "offline" },
-                  { id: 5, name: "Camera 5 - Parking", location: "Parking Lot", status: "offline" },
-                ].map((camera) => (
-                  <div
-                    key={camera.id}
-                    className="flex items-center justify-between p-4 rounded-lg border"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="p-2 rounded-lg bg-primary/10">
-                        <Camera className="size-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="font-semibold">{camera.name}</p>
-                        <p className="text-sm text-muted-foreground">{camera.location}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <Badge
-                        variant={camera.status === "online" ? "default" : "secondary"}
-                        className={
-                          camera.status === "online"
-                            ? "bg-success text-success-foreground"
-                            : ""
-                        }
-                      >
-                        {camera.status}
-                      </Badge>
-                      <Button variant="outline" size="sm">
-                        Configure
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </Card>
-        </TabsContent>
+        {isAdmin ? (
+          <SettingsCamerasTab
+            cameraForm={cameraForm}
+            setCameraForm={setCameraForm}
+            editingCameraId={editingCameraId}
+            beginCreateCamera={beginCreateCamera}
+            saveCamera={saveCamera}
+            activeCameras={activeCameras}
+            loadingCameras={loadingCameras}
+            cameras={cameras}
+            zones={zones}
+            beginEditCamera={beginEditCamera}
+            removeCamera={removeCamera}
+          />
+        ) : null}
 
         {/* Users Tab */}
-        <TabsContent value="users" className="space-y-6">
-          <Card className="p-6">
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold">User Management</h3>
-                  <p className="text-sm text-muted-foreground">
-                    Manage user roles and permissions
-                  </p>
-                </div>
-                <Button>Add User</Button>
-              </div>
+        {isAdmin ? (
+          <SettingsUsersTab
+            inviteName={inviteName}
+            setInviteName={setInviteName}
+            inviteEmail={inviteEmail}
+            setInviteEmail={setInviteEmail}
+            inviteRole={inviteRole}
+            setInviteRole={setInviteRole}
+            inviteSupervisor={inviteSupervisor}
+            loadingUsers={loadingUsers}
+            users={users}
+            toggleUserActive={toggleUserActive}
+            resetPassword={resetPassword}
+            deleteManagedUser={deleteManagedUser}
+            currentUserId={user?.id}
+          />
+        ) : null}
 
-              <Separator />
-
-              <div className="space-y-3">
-                {[
-                  { name: "John Doe", email: "john@company.com", role: "Safety Officer" },
-                  { name: "Jane Smith", email: "jane@company.com", role: "Administrator" },
-                  { name: "Mike Johnson", email: "mike@company.com", role: "Supervisor" },
-                  { name: "Sarah Wilson", email: "sarah@company.com", role: "Safety Officer" },
-                ].map((user) => (
-                  <div
-                    key={user.email}
-                    className="flex items-center justify-between p-4 rounded-lg border"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="p-2 rounded-lg bg-primary/10">
-                        <Users className="size-5 text-primary" />
-                      </div>
-                      <div>
-                        <p className="font-semibold">{user.name}</p>
-                        <p className="text-sm text-muted-foreground">{user.email}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <Badge variant="outline">{user.role}</Badge>
-                      <Button variant="outline" size="sm">
-                        Edit
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </Card>
-        </TabsContent>
+        {/* Zones Tab */}
+        {isAdmin ? (
+          <SettingsZonesTab
+            zoneForm={zoneForm}
+            setZoneForm={setZoneForm}
+            editingZoneId={editingZoneId}
+            beginCreateZone={beginCreateZone}
+            saveZone={saveZone}
+            loadingZones={loadingZones}
+            zones={zones}
+            beginEditZone={beginEditZone}
+            removeZone={removeZone}
+          />
+        ) : null}
 
         {/* Notifications Tab */}
-        <TabsContent value="notifications" className="space-y-6">
-          <Card className="p-6">
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold">Notification Preferences</h3>
-                <p className="text-sm text-muted-foreground">
-                  Configure when and how you receive alerts
-                </p>
-              </div>
-
-              <Separator />
-
-              <div className="space-y-4">
-                <div className="flex items-center justify-between p-4 rounded-lg border">
-                  <div>
-                    <p className="font-semibold">Violation Alerts</p>
-                    <p className="text-sm text-muted-foreground">
-                      Get notified when a new violation is detected
-                    </p>
-                  </div>
-                  <Switch defaultChecked />
-                </div>
-
-                <div className="flex items-center justify-between p-4 rounded-lg border">
-                  <div>
-                    <p className="font-semibold">Camera Offline Alerts</p>
-                    <p className="text-sm text-muted-foreground">
-                      Get notified when a camera goes offline
-                    </p>
-                  </div>
-                  <Switch defaultChecked />
-                </div>
-
-                <div className="flex items-center justify-between p-4 rounded-lg border">
-                  <div>
-                    <p className="font-semibold">Daily Summary</p>
-                    <p className="text-sm text-muted-foreground">
-                      Receive daily compliance summary reports
-                    </p>
-                  </div>
-                  <Switch defaultChecked />
-                </div>
-
-                <div className="flex items-center justify-between p-4 rounded-lg border">
-                  <div>
-                    <p className="font-semibold">Email Notifications</p>
-                    <p className="text-sm text-muted-foreground">
-                      Send alerts via email
-                    </p>
-                  </div>
-                  <Switch />
-                </div>
-              </div>
-
-              <Separator />
-
-              <div className="space-y-4">
-                <h4 className="font-semibold">Notification Channels</h4>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label>Email Address</Label>
-                    <Input type="email" defaultValue="safety@company.com" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Alert Priority</Label>
-                    <Select defaultValue="high">
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="low">Low</SelectItem>
-                        <SelectItem value="medium">Medium</SelectItem>
-                        <SelectItem value="high">High</SelectItem>
-                        <SelectItem value="critical">Critical</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <Button variant="outline">Reset to Default</Button>
-                <Button onClick={handleSave}>Save Changes</Button>
-              </div>
-            </div>
-          </Card>
-        </TabsContent>
+        {isAdmin ? (
+          <SettingsNotificationsTab
+            webhooks={webhooks}
+            loadingWebhooks={loadingWebhooks}
+            editingWebhookId={editingWebhookId}
+            webhookForm={webhookForm}
+            setWebhookForm={setWebhookForm}
+            beginCreateWebhook={beginCreateWebhook}
+            saveWebhook={saveWebhook}
+            toggleWebhookActive={toggleWebhookActive}
+            beginEditWebhook={beginEditWebhook}
+            removeWebhook={removeWebhook}
+          />
+        ) : null}
       </Tabs>
     </div>
   );
