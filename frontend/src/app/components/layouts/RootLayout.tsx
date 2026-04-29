@@ -1,7 +1,16 @@
-import { Outlet } from "react-router";
+import { Outlet, Navigate } from "react-router";
 import { Navbar } from "../navigation/Navbar";
+import { useAuth } from "../AuthProvider";
 
 export function RootLayout() {
+  const { token, loading } = useAuth();
+  if (loading) {
+    return <div className="min-h-screen grid place-items-center text-muted-foreground">Loading...</div>;
+  }
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
   return (
     <div className="min-h-screen bg-background relative overflow-hidden">
       {/* Background gradient effect */}
