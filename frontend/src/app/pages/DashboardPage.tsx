@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import { Users, Camera, AlertTriangle, TrendingUp, Activity } from "lucide-react";
 import { Link } from "react-router";
 import { Card } from "../components/ui/card";
@@ -9,8 +10,47 @@ import { ViolationsByTypeChart } from "../components/dashboard/ViolationsByTypeC
 import { CompliancePieChart } from "../components/dashboard/CompliancePieChart";
 import { LiveCameraFeed } from "../components/dashboard/LiveCameraFeed";
 import { RecentViolations } from "../components/dashboard/RecentViolations";
+import { useAuth } from "../components/AuthProvider";
+import { apiRequest } from "../lib/api";
+import { fetchViolationAnalytics, type ViolationAnalytics } from "../lib/violationAnalytics";
+import type { CameraDto, ViolationDto } from "../../../../shared/dto";
+
+const chartWindowDays = 7;
 
 export function DashboardPage() {
+  const { token } = useAuth();
+  const [cameras, setCameras] = useState<CameraDto[]>([]);
+  const [violationsToday, setViolationsToday] = useState<ViolationDto[]>([]);
+  const [analytics, setAnalytics] = useState<ViolationAnalytics | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    void apiRequest<CameraDto[]>("/cameras", { token }).then(setCameras).catch(() => {});
+    const from = new Date();
+    from.setHours(0, 0, 0, 0);
+    void apiRequest<{ data: ViolationDto[]; total: number; page: number; limit: number }>(
+      `/violations?from=${encodeURIComponent(from.toISOString())}&page=1&limit=200`,
+      { token },
+    )
+      .then((result) => setViolationsToday(result.data))
+      .catch(() => {});
+    void fetchViolationAnalytics(token, chartWindowDays)
+      .then(setAnalytics)
+      .catch(() => {
+        setAnalytics(null);
+      });
+  }, [token]);
+
+  const activeCameras = cameras.filter((camera) => camera.status === "active").length;
+  const unresolvedToday = violationsToday.filter((item) => !item.resolved_at).length;
+  const complianceWeek = analytics?.summary.compliance_rate ?? 100;
+  const chartByDay = useMemo(
+    () => analytics?.by_day.map((row) => ({ day: row.day, violations: row.violations })) ?? [],
+    [analytics],
+  );
+  const chartByPpe = useMemo(() => analytics?.by_ppe ?? [], [analytics]);
+  const noViolationsInRange = (analytics?.summary.total ?? 0) === 0;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -39,30 +79,30 @@ export function DashboardPage() {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <KPICard
           title="Total Workers Today"
-          value="156"
+          value={String(violationsToday.length)}
           icon={Users}
-          trend={{ value: 12, isPositive: true }}
+          trend={{ value: violationsToday.length, isPositive: true }}
           color="primary"
         />
         <KPICard
           title="Active Cameras"
-          value="8/10"
+          value={`${activeCameras}/${cameras.length || 0}`}
           icon={Camera}
-          trend={{ value: 2, isPositive: false, label: "offline" }}
+          trend={{ value: Math.max(cameras.length - activeCameras, 0), isPositive: false, label: "offline" }}
           color="success"
         />
         <KPICard
           title="Violations Today"
-          value="23"
+          value={String(unresolvedToday)}
           icon={AlertTriangle}
-          trend={{ value: 8, isPositive: false }}
+          trend={{ value: unresolvedToday, isPositive: false }}
           color="destructive"
         />
         <KPICard
-          title="Compliance Rate"
-          value="92.5%"
+          title="Compliance (7d)"
+          value={`${complianceWeek}%`}
           icon={TrendingUp}
-          trend={{ value: 3.2, isPositive: true }}
+          trend={{ value: complianceWeek, isPositive: true }}
           color="success"
         />
       </div>
@@ -72,17 +112,17 @@ export function DashboardPage() {
         <Card className="p-6 md:col-span-2">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Violations Over Time</h3>
-            <p className="text-sm text-muted-foreground">Daily violation trends for the past week</p>
+            <p className="text-sm text-muted-foreground">Daily counts in the last {chartWindowDays} days (server date)</p>
           </div>
-          <ViolationsChart />
+          <ViolationsChart data={chartByDay} />
         </Card>
 
         <Card className="p-6">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Compliance Status</h3>
-            <p className="text-sm text-muted-foreground">Overall compliance distribution</p>
+            <p className="text-sm text-muted-foreground">Share of resolved vs open violations (same window)</p>
           </div>
-          <CompliancePieChart />
+          <CompliancePieChart compliantRate={complianceWeek} empty={noViolationsInRange} />
         </Card>
       </div>
 
@@ -90,9 +130,9 @@ export function DashboardPage() {
         <Card className="p-6">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Violations by Type</h3>
-            <p className="text-sm text-muted-foreground">Breakdown of PPE violations</p>
+            <p className="text-sm text-muted-foreground">Breakdown of PPE violations (last {chartWindowDays} days)</p>
           </div>
-          <ViolationsByTypeChart />
+          <ViolationsByTypeChart data={chartByPpe} />
         </Card>
 
         {/* Live Monitoring Section */}
