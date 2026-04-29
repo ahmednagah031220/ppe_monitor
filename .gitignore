@@ -3,6 +3,10 @@
 # ----------------------------
 .env
 .env.*
+!.env.example
+!*.env.example
+!**/.env.example
+!.env.docker.example
 *.local
 *.env.local
 *.env.development
@@ -55,3 +59,16 @@ node_modules/
 !.yarn/plugins
 !.yarn/sdks
 !.yarn/versions
+
+# ----------------------------
+# Python artifacts
+# ----------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ----------------------------
+# Specials
+# ----------------------------
+migrations/
+.cursor/
