@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { authenticate, authorize } from '../middleware/auth.js';
-import { createUser, getUsers, getUser, updateUser, deleteUser} from '../controllers/adminControllers.js';
+import { createUser, getUsers, getUser, updateUser, deleteUser, resetUserPassword } from '../controllers/adminControllers.js';
+import { validateCreateUser, validateUpdateUser } from '../middleware/validate.js';
 
 const router = Router();
 
@@ -12,29 +13,31 @@ const router = Router();
   *     tags: [Users]
   *     security:
   *       - cookieAuth: []
-  *     requestBody:
-  *       required: true
-  *       content:
-  *         application/json:
-  *           schema:
-  *             type: object
-  *             required: [full_name, email, password, role]
-  *             properties:
-  *               full_name:
-  *                 type: string
-  *               email:
-  *                 type: string
-  *               password:
-  *                 type: string
-  *               role:
-  *                 type: string
+ *     requestBody:
+ *       required: true
+ *       description: >
+ *         Admin invite only — server assigns a random password hash and emails
+ *         a setup link (/setup-account?token=...). Clients must not send a password.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [full_name, email, role]
+ *             properties:
+ *               full_name:
+ *                 type: string
+ *               email:
+ *                 type: string
+ *               role:
+ *                 type: string
+ *                 enum: [admin, supervisor]
   *     responses:
   *       201:
   *         description: User created successfully
   *       400:
   *         description: Bad request
  */
-router.post("/", authenticate, authorize("admin"), createUser);
+router.post("/", authenticate, authorize("admin"), validateCreateUser, createUser);
 
 /**
  * @swagger
@@ -73,7 +76,7 @@ router.get("/", authenticate, authorize("admin"), getUsers);
  *       404:
  *         description: User not found
  */
-router.get("/:id", authenticate, authorize("admin"), getUser);
+router.get("/:id", authenticate, getUser);
 
 /**
  * @swagger
@@ -109,7 +112,9 @@ router.get("/:id", authenticate, authorize("admin"), getUser);
  *       404:
  *         description: User not found
  */
-router.put("/:id", authenticate, authorize("admin"), updateUser);
+router.put("/:id", authenticate, authorize("admin"), validateUpdateUser, updateUser);
+router.patch("/:id", authenticate, authorize("admin"), validateUpdateUser, updateUser);
+router.post("/:id/reset-password", authenticate, authorize("admin"), resetUserPassword);
 
 /**
  * @swagger

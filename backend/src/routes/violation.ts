@@ -1,6 +1,25 @@
 import { Router, Request, Response } from 'express'
-import { authenticate, authorize } from '../middleware/auth.js'
-import { createViolation,getViolations, getViolationById, updateViolation, deleteViolation } from '../controllers/violationController.js'
+import {
+  authenticate,
+  authorize,
+  requireInternalApiSecret,
+} from '../middleware/auth.js'
+import {
+  validateBulkReviewViolations,
+  validateCreateViolation,
+  validateReviewViolation,
+  validateSnapshotLock,
+} from '../middleware/validate.js'
+import {
+  bulkReviewViolations,
+  createViolation,
+  setViolationSnapshotLock,
+  getViolationAnalytics,
+  getViolations,
+  getViolationById,
+  updateViolation,
+  deleteViolation,
+} from '../controllers/violationController.js'
 
 const router = Router()
 
@@ -8,27 +27,36 @@ const router = Router()
  * @swagger
  * /api/violations:
  *   post:
- *     summary: Create a new violation
+ *     summary: Create a new violation event (ingestion/internal)
  *     tags: [Violations]
  *     security:
- *       - cookieAuth: []
+ *       - internalApiSecret: []
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required: [camera_id, violation_type]
+ *             required: [missing_ppe]
  *             properties:
  *               camera_id:
  *                 type: string
- *               violation_type:
+ *                 nullable: true
+ *               zone_id:
  *                 type: string
+ *                 nullable: true
+ *               missing_ppe:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                 example: [helmet, vest]
  *               snapshot_url:
  *                 type: string
- *               severity:
- *                 type: string
- *               occurred_at:
+ *                 nullable: true
+ *               confidence:
+ *                 type: number
+ *                 nullable: true
+ *               detected_at:
  *                 type: string
  *                 format: date-time
  *     responses:
@@ -37,13 +65,13 @@ const router = Router()
  *       400:
  *         description: Bad request
  */
-router.post('/', authenticate, createViolation)
+router.post('/', requireInternalApiSecret, validateCreateViolation, createViolation)
 
 /**
  * @swagger
  * /api/violations:
  *   get:
- *     summary: Get all violations with optional filters
+ *     summary: Get paginated violations with optional filters
  *     tags: [Violations]
  *     security:
  *       - cookieAuth: []
@@ -54,34 +82,57 @@ router.post('/', authenticate, createViolation)
  *           type: string
  *         description: Filter by camera ID
  *       - in: query
- *         name: status
+ *         name: zone_id
  *         schema:
  *           type: string
- *         description: Filter by violation status (pending, confirmed, dismissed)
+ *         description: Filter by zone ID
  *       - in: query
- *         name: severity
+ *         name: missing_ppe
  *         schema:
  *           type: string
- *         description: Filter by severity (low, medium, high)
+ *         description: Repeatable PPE filter (`?missing_ppe=helmet&missing_ppe=vest`)
+ *       - in: query
+ *         name: q
+ *         schema:
+ *           type: string
+ *         description: Search by id/camera/zone/PPE
+ *       - in: query
+ *         name: resolved
+ *         schema:
+ *           type: boolean
+ *         description: true for resolved only, false for open only
+ *       - in: query
+ *         name: snapshot_locked
+ *         schema:
+ *           type: boolean
+ *         description: true for locked snapshots only, false for unlock/prunable only
+ *       - in: query
+ *         name: from
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: to
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
  *       - in: query
  *         name: limit
  *         schema:
  *           type: integer
- *           default: 50
- *         description: Number of records to return
- *       - in: query
- *         name: offset
- *         schema:
- *           type: integer
- *           default: 0
- *         description: Number of records to skip
  *     responses:
  *       200:
- *         description: List of violations
+ *         description: Paginated violations
  *       500:
  *         description: Server error
  */
+router.get('/analytics', authenticate, getViolationAnalytics)
 router.get('/', authenticate, getViolations)
+router.patch('/', authenticate, authorize('admin'), validateBulkReviewViolations, bulkReviewViolations)
 
 /**
  * @swagger
@@ -110,9 +161,9 @@ router.get('/:id', authenticate, getViolationById)
 
 /**
  * @swagger
- * /api/violations:
- *  patch:
- *     summary: Review a violation (confirm or dismiss)
+ * /api/violations/{id}/review:
+ *   patch:
+ *     summary: Review a single violation (confirm or dismiss)
  *     tags: [Violations]
  *     security:
  *       - cookieAuth: []
@@ -142,7 +193,8 @@ router.get('/:id', authenticate, getViolationById)
  *       404:
  *         description: Violation not found
  */
-router.patch('/:id/review', authenticate, updateViolation)
+router.patch('/:id/review', authenticate, authorize('admin'), validateReviewViolation, updateViolation)
+router.patch('/:id/snapshot-lock', authenticate, authorize('admin'), validateSnapshotLock, setViolationSnapshotLock)
 
 /**
  * @swagger

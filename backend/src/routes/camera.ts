@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express'
-import { authenticate, authorize } from '../middleware/auth.js'
+import { authenticate, authenticateJwtOrInternalApiSecret, authorize } from '../middleware/auth.js'
 import { createCamera, getCameras, getCamera, updateCamera, deleteCamera } from '../controllers/cameraController.js'
+import { validateCreateCamera, validateUpdateCamera } from '../middleware/validate.js'
 
 const router = Router()
 
@@ -34,7 +35,7 @@ const router = Router()
  *       400:
  *         description: Bad request
  */
-router.post('/', authenticate, authorize('admin'), createCamera)
+router.post('/', authenticate, authorize('admin'), validateCreateCamera, createCamera)
 
 /**
  * @swagger
@@ -56,7 +57,7 @@ router.post('/', authenticate, authorize('admin'), createCamera)
  *       500:
  *         description: Server error
  */
-router.get('/', authenticate, getCameras)
+router.get('/', authenticateJwtOrInternalApiSecret, getCameras)
 
 /**
  * @swagger
@@ -117,7 +118,7 @@ router.get('/:id', authenticate, getCamera)
  *       404:
  *         description: Camera not found
  */
-router.put('/:id', authenticate, authorize('admin'), updateCamera)
+router.put('/:id', authenticate, authorize('admin'), validateUpdateCamera, updateCamera)
 
 /**
  * @swagger

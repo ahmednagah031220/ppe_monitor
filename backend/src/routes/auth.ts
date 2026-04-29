@@ -1,6 +1,28 @@
-import { Router, Request, Response } from 'express'
+import { Router } from 'express'
 import { authenticate } from '../middleware/auth.js'
-import { login, logout, me } from '../controllers/authController.js'
+import { authStrictLimiter, authWriteLimiter } from '../middleware/rateLimit.js'
+import {
+  validateChangePassword,
+  validateGoogleLogin,
+  validateLogin,
+  validateRequestPasswordReset,
+  validateResendInvite,
+  validateResetPassword,
+  validateSetupAccount,
+  validateVerifyEmail,
+} from '../middleware/validate.js'
+import {
+  changePassword,
+  googleLogin,
+  login,
+  logout,
+  me,
+  requestPasswordReset,
+  resetPassword,
+  resendInviteEmail,
+  setupAccount,
+  verifyEmail,
+} from '../controllers/authController.js'
 
 const router = Router()
 
@@ -28,7 +50,7 @@ const router = Router()
  *       401:
  *         description: Invalid credentials
  */
-router.post('/login', login)
+router.post('/login', authStrictLimiter, validateLogin, login)
 
 /**
  * @swagger
@@ -40,7 +62,7 @@ router.post('/login', login)
  *       200:
  *         description: Logout successful
  */
-router.post('/logout', authenticate, logout)
+router.post('/logout', authWriteLimiter, authenticate, logout)
 
 /**
  * @swagger
@@ -55,5 +77,12 @@ router.post('/logout', authenticate, logout)
  *         description: User not found
  */
 router.get('/me', authenticate, me)
+router.post('/change-password', authWriteLimiter, authenticate, validateChangePassword, changePassword)
+router.post('/verify-email', authStrictLimiter, validateVerifyEmail, verifyEmail)
+router.post('/setup-account', authStrictLimiter, validateSetupAccount, setupAccount)
+router.post('/resend-invite', authStrictLimiter, validateResendInvite, resendInviteEmail)
+router.post('/request-password-reset', authStrictLimiter, validateRequestPasswordReset, requestPasswordReset)
+router.post('/reset-password', authStrictLimiter, validateResetPassword, resetPassword)
+router.post('/google', authStrictLimiter, validateGoogleLogin, googleLogin)
 
 export default router
