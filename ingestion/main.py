@@ -16,6 +16,7 @@ load_dotenv()
 
 from workers.stream_manager import StreamManager
 from workers.inference_worker import InferenceWorker
+from config.settings import settings
 
 
 async def main() -> None:
@@ -24,7 +25,7 @@ async def main() -> None:
     print("=" * 55)
 
     manager = StreamManager()
-    worker  = InferenceWorker(concurrency=2)
+    worker  = InferenceWorker(concurrency=settings.worker_concurrency)
 
     loop = asyncio.get_running_loop()
 

@@ -128,7 +128,7 @@ class RTSPReader:
             finally:
                 proc.terminate()
                 try:
-                    await asyncio.wait_for(proc.wait(), timeout=3)
+                    await asyncio.wait_for(proc.wait(), timeout=settings.stream_graceful_shutdown_timeout_sec)
                 except asyncio.TimeoutError:
                     proc.kill()
 

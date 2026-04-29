@@ -8,12 +8,13 @@ Stream manager.
 """
 
 import asyncio
+import json
 
 import httpx
 import numpy as np
 
 from config.models import Camera
-from config.settings import settings
+from config.settings import backend_auth_headers, settings
 from queue.publisher import frame_queue
 from streams.rtsp_reader import RTSPReader, encode_frame_jpeg
 
@@ -72,12 +73,10 @@ class StreamManager:
         Fetch active cameras (with their zone's required_ppe) from Express backend.
         Falls back to env-defined cameras if backend is unreachable.
         """
-        headers = {}
-        if settings.backend_jwt:
-            headers["Authorization"] = f"Bearer {settings.backend_jwt}"
+        headers = backend_auth_headers()
 
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(timeout=settings.backend_fetch_timeout_sec) as client:
                 # Fetch cameras
                 resp = await client.get(
                     f"{settings.backend_url}/cameras?status=active",
@@ -94,6 +93,11 @@ class StreamManager:
                 zones_resp.raise_for_status()
                 zones = {z["id"]: z for z in zones_resp.json()}
 
+            default_required_ppe = [
+                item.strip().lower()
+                for item in settings.default_required_ppe.split(",")
+                if item.strip()
+            ]
             cameras = []
             for c in raw_cameras:
                 if not c.get("rtsp_url"):
@@ -106,7 +110,7 @@ class StreamManager:
                     rtsp_url=c["rtsp_url"],
                     inference_fps=c.get("inference_fps", 1),
                     zone_id=c.get("zone_id"),
-                    required_ppe=zone.get("required_ppe", ["helmet", "vest"]),
+                    required_ppe=zone.get("required_ppe", default_required_ppe),
                     status=c.get("status", "active"),
                 ))
 
@@ -120,29 +124,25 @@ class StreamManager:
     @staticmethod
     def _fallback_cameras() -> list[Camera]:
         """
-        Hardcoded fallback for local dev without a running backend.
-        Override via FALLBACK_CAMERAS env or remove in production.
+        Fallback cameras for local dev without a running backend.
+        Configured via FALLBACK_CAMERAS_JSON env (JSON array), empty by default.
         """
-        import os
-        if not os.getenv("USE_FALLBACK_CAMERAS"):
+        raw = settings.fallback_cameras_json.strip()
+        if not raw:
             return []
-
-        return [
-            Camera(
-                id="cam-101",
-                name="Camera 01",
-                rtsp_url="rtsp://admin:Dvr.0615@192.168.8.224:554/Streaming/Channels/101",
-                inference_fps=1,
-                required_ppe=["helmet", "vest"],
-            ),
-            Camera(
-                id="cam-201",
-                name="Camera 02",
-                rtsp_url="rtsp://admin:Dvr.0615@192.168.8.224:554/Streaming/Channels/201",
-                inference_fps=1,
-                required_ppe=["helmet", "vest"],
-            ),
-        ]
+        try:
+            payload = json.loads(raw)
+            if not isinstance(payload, list):
+                return []
+            cameras: list[Camera] = []
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                cameras.append(Camera(**item))
+            return cameras
+        except Exception as e:
+            print(f"[manager] Invalid FALLBACK_CAMERAS_JSON: {e}")
+            return []
 
     # ── Reader management ─────────────────────────────────────────────────────
     async def _start_reader(self, cam: Camera) -> None:

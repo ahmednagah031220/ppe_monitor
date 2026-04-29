@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from config.settings import settings
+from config.settings import backend_auth_headers, settings
 from queue.publisher import frame_queue
 
 
@@ -24,8 +24,8 @@ class InferenceWorker:
     Runs N concurrent workers (default: 2) to handle burst load.
     """
 
-    def __init__(self, concurrency: int = 2):
-        self.concurrency = concurrency
+    def __init__(self, concurrency: int):
+        self.concurrency = max(1, concurrency)
         self._running = False
         self._tasks: list[asyncio.Task] = []
 
@@ -50,9 +50,7 @@ class InferenceWorker:
         while self._running:
             try:
                 # BRPOP blocks up to 2s waiting for a job
-                result = await frame_queue._redis.brpop(
-                    f"bull:{queue}:wait", timeout=2
-                )
+                result = await frame_queue._redis.brpop(f"bull:{queue}:wait", timeout=settings.redis_brpop_timeout_sec)
                 if result is None:
                     continue
 
@@ -69,7 +67,7 @@ class InferenceWorker:
                 break
             except Exception as e:
                 print(f"[worker-{worker_id}] Unexpected error: {e}")
-                await asyncio.sleep(1)
+                await asyncio.sleep(settings.worker_error_sleep_sec)
 
     async def _fetch_job(self, job_id: str) -> dict | None:
         queue   = settings.frame_queue_name
@@ -130,7 +128,7 @@ class InferenceWorker:
         timestamp: str,
         required_ppe: list[str],
     ) -> dict:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=settings.inference_request_timeout_sec) as client:
             resp = await client.post(
                 f"{settings.inference_url}/detect",
                 files={"frame": ("frame.jpg", jpeg_bytes, "image/jpeg")},
@@ -170,12 +168,10 @@ class InferenceWorker:
             "detected_at":  timestamp,
         }
 
-        headers = {}
-        if settings.backend_jwt:
-            headers["Authorization"] = f"Bearer {settings.backend_jwt}"
+        headers = backend_auth_headers()
 
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
+            async with httpx.AsyncClient(timeout=settings.backend_report_timeout_sec) as client:
                 resp = await client.post(
                     f"{settings.backend_url}/violations",
                     json=payload,
