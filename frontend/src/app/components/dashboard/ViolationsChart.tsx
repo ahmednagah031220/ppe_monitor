@@ -1,16 +1,9 @@
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
-const data = [
-  { day: "Mon", violations: 12 },
-  { day: "Tue", violations: 19 },
-  { day: "Wed", violations: 15 },
-  { day: "Thu", violations: 25 },
-  { day: "Fri", violations: 22 },
-  { day: "Sat", violations: 18 },
-  { day: "Sun", violations: 23 },
-];
-
-export function ViolationsChart() {
+export function ViolationsChart({ data = [] }: { data?: Array<{ day: string; violations: number }> }) {
+  if (!data.length) {
+    return <p className="text-sm text-muted-foreground text-center py-12">No violation data in this range.</p>;
+  }
   return (
     <ResponsiveContainer width="100%" height={300}>
       <LineChart data={data}>

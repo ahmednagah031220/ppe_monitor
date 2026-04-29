@@ -1,13 +1,22 @@
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from "recharts";
 
-const data = [
-  { name: "Compliant", value: 92.5 },
-  { name: "Non-Compliant", value: 7.5 },
-];
-
 const COLORS = ["hsl(var(--success))", "hsl(var(--destructive))"];
 
-export function CompliancePieChart() {
+export function CompliancePieChart({
+  compliantRate = 100,
+  empty = false,
+}: {
+  compliantRate?: number;
+  /** When there are no violations in the range, show a message instead of a chart. */
+  empty?: boolean;
+}) {
+  if (empty) {
+    return <p className="text-sm text-muted-foreground text-center py-12">No violations in this range.</p>;
+  }
+  const data = [
+    { name: "Compliant (resolved)", value: compliantRate },
+    { name: "Open / not resolved", value: Number((100 - compliantRate).toFixed(1)) },
+  ];
   return (
     <ResponsiveContainer width="100%" height={300}>
       <PieChart>

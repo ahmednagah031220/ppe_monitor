@@ -1,14 +1,9 @@
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
-const data = [
-  { type: "Helmet", count: 45 },
-  { type: "Vest", count: 32 },
-  { type: "Gloves", count: 28 },
-  { type: "Boots", count: 15 },
-  { type: "Goggles", count: 12 },
-];
-
-export function ViolationsByTypeChart() {
+export function ViolationsByTypeChart({ data = [] }: { data?: Array<{ type: string; count: number }> }) {
+  if (!data.length) {
+    return <p className="text-sm text-muted-foreground text-center py-12">No violations by PPE type in this range.</p>;
+  }
   return (
     <ResponsiveContainer width="100%" height={300}>
       <BarChart data={data}>

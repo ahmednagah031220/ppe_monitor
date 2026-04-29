@@ -1,43 +1,29 @@
+import { useEffect, useState } from "react";
 import { Badge } from "../ui/badge";
 import { AlertTriangle } from "lucide-react";
 import { Link } from "react-router";
-
-const violations = [
-  {
-    id: "V-2024-001",
-    timestamp: "2 minutes ago",
-    camera: "Camera 3 - Zone B",
-    workerId: "W-1234",
-    violations: ["Helmet", "Vest"],
-    confidence: 98,
-  },
-  {
-    id: "V-2024-002",
-    timestamp: "15 minutes ago",
-    camera: "Camera 1 - Entrance",
-    workerId: "W-5678",
-    violations: ["Gloves"],
-    confidence: 95,
-  },
-  {
-    id: "V-2024-003",
-    timestamp: "32 minutes ago",
-    camera: "Camera 2 - Zone A",
-    workerId: "W-9012",
-    violations: ["Helmet"],
-    confidence: 92,
-  },
-  {
-    id: "V-2024-004",
-    timestamp: "1 hour ago",
-    camera: "Camera 3 - Zone B",
-    workerId: "W-3456",
-    violations: ["Vest", "Goggles"],
-    confidence: 89,
-  },
-];
+import { useAuth } from "../AuthProvider";
+import { apiRequest } from "../../lib/api";
+import { subscribeToViolationEvents } from "../../lib/realtime";
+import type { ViolationDto } from "../../../../../shared/dto";
 
 export function RecentViolations() {
+  const { token } = useAuth();
+  const [violations, setViolations] = useState<ViolationDto[]>([]);
+
+  useEffect(() => {
+    if (!token) return;
+    const load = () =>
+      apiRequest<{ data: ViolationDto[]; total: number; page: number; limit: number }>("/violations?page=1&limit=5", {
+        token,
+      }).then((result) => setViolations(result.data));
+    void load();
+    const unsubscribe = subscribeToViolationEvents(() => {
+      void load();
+    }, token);
+    return unsubscribe;
+  }, [token]);
+
   return (
     <div className="space-y-3">
       {violations.map((violation) => (
@@ -62,15 +48,15 @@ export function RecentViolations() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="font-semibold font-mono text-sm">{violation.id}</p>
-                <p className="text-sm text-muted-foreground">{violation.camera}</p>
+                <p className="text-sm text-muted-foreground">{violation.camera_name ?? "Unknown camera"}</p>
               </div>
               <span className="text-xs text-muted-foreground whitespace-nowrap">
-                {violation.timestamp}
+                {new Date(violation.detected_at).toLocaleString()}
               </span>
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {violation.violations.map((type) => (
+              {violation.missing_ppe.map((type) => (
                 <Badge key={type} variant="destructive" className="text-xs">
                   Missing {type}
                 </Badge>
@@ -79,10 +65,13 @@ export function RecentViolations() {
 
             <div className="flex items-center justify-between text-xs">
               <span className="text-muted-foreground">
-                Worker ID: <span className="font-mono">{violation.workerId}</span>
+                Source: <span className="font-mono">{violation.camera_name ?? "N/A"}</span>
               </span>
               <span className="text-muted-foreground">
-                Confidence: <span className="font-semibold">{violation.confidence}%</span>
+                Confidence:{" "}
+                <span className="font-semibold">
+                  {violation.confidence ? `${Math.round(violation.confidence * 100)}%` : "N/A"}
+                </span>
               </span>
             </div>
           </div>
