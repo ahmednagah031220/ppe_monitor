@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Shield, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -6,19 +6,222 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Checkbox } from "../components/ui/checkbox";
 import { motion } from "motion/react";
+import { apiRequest } from "../lib/api";
+import { useAuth } from "../components/AuthProvider";
+import { toast } from "sonner";
+import type { LoginResponseDto, ManagedUserDto } from "../../../../shared/dto";
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const { setAuth } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [pendingToken, setPendingToken] = useState<string | null>(null);
+  const [pendingUser, setPendingUser] = useState<ManagedUserDto | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [requestingReset, setRequestingReset] = useState(false);
+  const [showResendInvite, setShowResendInvite] = useState(false);
+  const [resendingInvite, setResendingInvite] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+  const googleBtnContainerRef = useRef<HTMLDivElement>(null);
+  const googleInitializedRef = useRef(false);
+
+  async function loadGoogleScript(): Promise<void> {
+    if ((window as any).google?.accounts?.id) return;
+    const googleGsiScriptUrl = (import.meta.env.VITE_GOOGLE_GSI_SCRIPT_URL as string | undefined)?.trim();
+    if (!googleGsiScriptUrl) {
+      throw new Error("Missing required env var: VITE_GOOGLE_GSI_SCRIPT_URL");
+    }
+    await new Promise<void>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = googleGsiScriptUrl;
+      script.async = true;
+      script.defer = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Failed to load Google script"));
+      document.head.appendChild(script);
+    });
+  }
+
+  const finishGoogleSignIn = useCallback(
+    async (credential: string) => {
+      const result = await apiRequest<LoginResponseDto>("/auth/google", {
+        method: "POST",
+        body: { id_token: credential },
+      });
+      if (result.user.force_password_change) {
+        setPendingToken(result.token);
+        setPendingUser(result.user);
+        setEmail(result.user.email);
+        toast.info("You must set a new password before continuing.");
+        return;
+      }
+      setAuth({ user: result.user, token: result.token });
+      navigate("/");
+    },
+    [navigate, setAuth],
+  );
+
+  useEffect(() => {
+    if (!googleClientId || pendingToken) {
+      return;
+    }
+    const el = googleBtnContainerRef.current;
+    if (!el) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        await loadGoogleScript();
+        if (cancelled) return;
+        el.innerHTML = "";
+        if (!googleInitializedRef.current) {
+          (window as any).google.accounts.id.initialize({
+            client_id: googleClientId,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+            callback: (response: { credential?: string }) => {
+              void (async () => {
+                setLoading(true);
+                try {
+                  if (!response.credential) {
+                    throw new Error("Google did not return a credential");
+                  }
+                  await finishGoogleSignIn(response.credential);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Google sign-in failed");
+                } finally {
+                  setLoading(false);
+                }
+              })();
+            },
+          });
+          googleInitializedRef.current = true;
+        }
+        const width = Math.max(240, Math.floor(el.getBoundingClientRect().width || 320));
+        (window as any).google.accounts.id.renderButton(el, {
+          theme: "outline",
+          size: "large",
+          width,
+          text: "continue_with",
+        });
+      } catch (error) {
+        if (!cancelled) {
+          toast.error(error instanceof Error ? error.message : "Google sign-in unavailable");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      el.innerHTML = "";
+      const gid = (window as any).google?.accounts?.id;
+      if (gid?.cancel) {
+        try {
+          gid.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [googleClientId, pendingToken, finishGoogleSignIn]);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    // Simulate login
-    setTimeout(() => {
+    try {
+      const result = await apiRequest<LoginResponseDto>("/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+      if (result.user.force_password_change) {
+        setPendingToken(result.token);
+        setPendingUser(result.user);
+        toast.info("You must set a new password before continuing.");
+        return;
+      }
+      setAuth({ user: result.user, token: result.token });
       navigate("/");
-    }, 1000);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Unable to sign in";
+      toast.error(msg);
+      const lower = msg.toLowerCase();
+      setShowResendInvite(
+        lower.includes("verify your email") ||
+          lower.includes("complete account setup") ||
+          lower.includes("finish account setup") ||
+          lower.includes("invite link has expired") ||
+          lower.includes("invite email"),
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingToken || !pendingUser) return;
+    if (newPassword.length < 8) {
+      toast.error("New password must be at least 8 characters");
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await apiRequest<{ user: ManagedUserDto }>("/auth/change-password", {
+        method: "POST",
+        token: pendingToken,
+        body: { new_password: newPassword },
+      });
+      setAuth({ user: result.user, token: pendingToken });
+      toast.success("Password changed successfully");
+      navigate("/");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to change password");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    if (!email) {
+      toast.error("Enter your email first");
+      return;
+    }
+    setRequestingReset(true);
+    try {
+      await apiRequest("/auth/request-password-reset", {
+        method: "POST",
+        body: { email },
+      });
+      toast.success("If the account exists, a reset link was sent.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to request reset");
+    } finally {
+      setRequestingReset(false);
+    }
+  };
+
+  const handleResendInvite = async () => {
+    if (!email) {
+      toast.error("Enter your email first");
+      return;
+    }
+    setResendingInvite(true);
+    try {
+      await apiRequest("/auth/resend-invite", {
+        method: "POST",
+        body: { email },
+      });
+      toast.success("If an unverified account exists, a new setup link was sent.");
+      setShowResendInvite(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resend invite");
+    } finally {
+      setResendingInvite(false);
+    }
   };
 
   return (
@@ -83,27 +286,35 @@ export function LoginPage() {
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-6">
+          <form onSubmit={pendingToken ? handleChangePassword : handleLogin} className="space-y-6">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">{pendingToken ? "Signed in as" : "Email"}</Label>
               <Input
                 id="email"
                 type="email"
                 placeholder="officer@company.com"
                 required
                 className="h-12"
+                value={email}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setShowResendInvite(false);
+                }}
+                disabled={Boolean(pendingToken)}
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{pendingToken ? "New Password" : "Password"}</Label>
               <div className="relative">
                 <Input
                   id="password"
                   type={showPassword ? "text" : "password"}
-                  placeholder="••••••••"
+                  placeholder={pendingToken ? "Enter new password" : "••••••••"}
                   required
                   className="h-12 pr-10"
+                  value={pendingToken ? newPassword : password}
+                  onChange={(event) => (pendingToken ? setNewPassword(event.target.value) : setPassword(event.target.value))}
                 />
                 <button
                   type="button"
@@ -115,7 +326,7 @@ export function LoginPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between">
+            {!pendingToken ? <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Checkbox id="remember" />
                 <label
@@ -125,48 +336,46 @@ export function LoginPage() {
                   Remember me
                 </label>
               </div>
-              <Button variant="link" className="px-0">
+              <Button variant="link" className="px-0" type="button" onClick={handleForgotPassword} disabled={requestingReset}>
                 Forgot password?
               </Button>
-            </div>
+            </div> : null}
 
             <Button type="submit" className="w-full h-12 text-base" disabled={loading}>
-              {loading ? "Signing in..." : "Sign in"}
+              {loading ? "Saving..." : pendingToken ? "Set New Password" : "Sign in"}
             </Button>
 
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-background px-2 text-muted-foreground">
-                  Or continue with
-                </span>
-              </div>
-            </div>
-
-            <Button type="button" variant="outline" className="w-full h-12">
-              <svg className="size-5 mr-2" viewBox="0 0 24 24">
-                <path
-                  fill="currentColor"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="currentColor"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="currentColor"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                />
-                <path
-                  fill="currentColor"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                />
-              </svg>
-              Continue with Google
-            </Button>
+            {showResendInvite ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full h-12"
+                onClick={handleResendInvite}
+                disabled={resendingInvite || !email}
+              >
+                {resendingInvite ? "Sending…" : "Resend setup email"}
+              </Button>
+            ) : null}
           </form>
+
+          {/* Outside <form>: Google's button must not live inside the email/password form (avoids accidental submit / invalid_client quirks). */}
+          {!pendingToken ? (
+            <div className="space-y-6 w-full">
+              <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                  <span className="bg-background px-2 text-muted-foreground">Or continue with</span>
+                </div>
+              </div>
+              {googleClientId ? (
+                <div ref={googleBtnContainerRef} className="flex justify-center min-h-[44px] w-full" />
+              ) : (
+                <p className="text-center text-sm text-muted-foreground">Google sign-in is not configured</p>
+              )}
+            </div>
+          ) : null}
 
           <p className="text-center text-sm text-muted-foreground">
             Protected by enterprise-grade security
