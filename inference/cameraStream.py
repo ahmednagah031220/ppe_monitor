@@ -12,13 +12,28 @@ load_dotenv()
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+def require_positive_int_env(name: str) -> int:
+    value = require_env(name)
+    parsed = int(value)
+    if parsed <= 0:
+        raise RuntimeError(f"Environment variable {name} must be > 0")
+    return parsed
+
+
 CAMERAS = {
-    os.getenv("CAMERA_01_NAME"): os.getenv("CAMERA_01_URL"),
-    os.getenv("CAMERA_02_NAME"): os.getenv("CAMERA_02_URL"),
+    require_env("CAMERA_1_NAME"): require_env("CAMERA_1_URL"),
+    require_env("CAMERA_2_NAME"): require_env("CAMERA_2_URL"),
 }
 
-TILE_W = int(os.getenv("TILE_W", 960))
-TILE_H = int(os.getenv("TILE_H", 540))
+TILE_W = require_positive_int_env("TILE_W")
+TILE_H = require_positive_int_env("TILE_H")
 FONT   = cv2.FONT_HERSHEY_SIMPLEX
 # ─────────────────────────────────────────────────────────────────────────────
 

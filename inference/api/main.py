@@ -8,12 +8,28 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from pydantic import BaseModel
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from core.annotator import annotate_frame, encode_jpeg
 from core.compliance import ViolationResult, check_compliance
 from core.storage import upload_snapshot
 from models.base import PPEDetector
 from models.factory import load_detector
+
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+DEFAULT_REQUIRED_PPE = require_env("DEFAULT_REQUIRED_PPE")
+INFERENCE_CORS_ORIGINS = [
+    origin.strip()
+    for origin in require_env("INFERENCE_CORS_ORIGINS").split(",")
+    if origin.strip()
+]
 
 
 # ── State ─────────────────────────────────────────────────────────────────────
@@ -39,7 +55,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=INFERENCE_CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -82,7 +98,7 @@ async def detect(
     camera_id:    str        = Form(...),
     timestamp:    str        = Form(..., description="ISO8601 timestamp"),
     required_ppe: str        = Form(
-        default="helmet,vest",
+        default=DEFAULT_REQUIRED_PPE,
         description="Comma-separated list of required PPE for this zone"
     ),
 ):

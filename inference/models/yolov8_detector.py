@@ -5,6 +5,12 @@ from ultralytics import YOLO
 
 from .base import PPEDetector, Detection, PPE_CLASSES
 
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
 
 # Map model class indices → PPE class keys
 # Adjust this mapping to match your checkpoint's class order
@@ -19,7 +25,7 @@ YOLO_CLASS_MAP: dict[int, str] = {
 }
 
 PERSON_CLASS_ID = 5
-CONFIDENCE_THRESHOLD = float(os.getenv("DETECTION_CONFIDENCE", "0.35"))
+CONFIDENCE_THRESHOLD = float(require_env("DETECTION_CONFIDENCE"))
 
 
 class YOLOv8Detector(PPEDetector):
@@ -35,7 +41,7 @@ class YOLOv8Detector(PPEDetector):
     """
 
     def __init__(self, checkpoint: str | None = None):
-        self.checkpoint = checkpoint or os.getenv("MODEL_CHECKPOINT", "yolov8n_ppe.pt")
+        self.checkpoint = checkpoint or require_env("MODEL_CHECKPOINT")
         self.model = YOLO(self.checkpoint)
         self.conf = CONFIDENCE_THRESHOLD
 

@@ -5,9 +5,16 @@ from datetime import datetime
 import httpx
 
 
-SUPABASE_URL    = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY    = os.getenv("SUPABASE_SERVICE_KEY", "")
-STORAGE_BUCKET  = os.getenv("SNAPSHOT_BUCKET", "violation-snapshots")
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+SUPABASE_URL = require_env("SUPABASE_URL")
+SUPABASE_KEY = require_env("SUPABASE_SERVICE_KEY")
+STORAGE_BUCKET = require_env("SUPABASE_SNAPSHOT_BUCKET")
 
 
 def _headers() -> dict:

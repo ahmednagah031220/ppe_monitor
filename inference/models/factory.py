@@ -1,6 +1,12 @@
 import os
 from .base import PPEDetector
 
+def require_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
 
 def load_detector() -> PPEDetector:
     """
@@ -14,7 +20,7 @@ def load_detector() -> PPEDetector:
         detector = load_detector()
         detections = detector.detect(frame)
     """
-    model_class = os.getenv("MODEL_CLASS", "yolov8").lower()
+    model_class = require_env("MODEL_CLASS").lower()
 
     if model_class == "yolov8":
         from .yolov8_detector import YOLOv8Detector
