@@ -115,6 +115,13 @@ async function bootstrap(): Promise<void> {
     })
   } catch (err) {
     console.error('Failed to start server:', err)
+    const errText = err instanceof Error ? `${err.message} ${String(err)}` : String(err)
+    const hint = /timeout|ECHECKOUTTIMEOUT|ECONNREFUSED|ENOTFOUND|network|SSL/i.test(errText)
+    if (hint) {
+      console.error(
+        'Database connection failed: use Supabase → Project Settings → Database and copy the URI or Session pooler fields for this project (host and postgres.<project_ref> user are project-specific). Ensure the project is not paused.',
+      )
+    }
     process.exit(1)
   }
 }

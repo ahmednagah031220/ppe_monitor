@@ -14,6 +14,14 @@ function requirePositiveNumberEnv(name: string): number {
   return parsed
 }
 
+/** TLS for remote Postgres (e.g. Supabase). Discrete env vars omit sslmode; without ssl, pooler can hang until checkout timeout. */
+function sslForPool(): false | { rejectUnauthorized: boolean } {
+  if (process.env.DATABASE_SSL === 'false') {
+    return false
+  }
+  return { rejectUnauthorized: false }
+}
+
 function buildPool() {
   const databaseUrl = process.env.DATABASE_URL?.trim()
   const poolMax = requirePositiveNumberEnv('PG_POOL_MAX')
@@ -24,6 +32,7 @@ function buildPool() {
       connectionString: databaseUrl,
       max: poolMax,
       idleTimeoutMillis: idleTimeoutMs,
+      connectionTimeoutMillis: 15_000,
     }
     if (process.env.DATABASE_SSL === 'false') {
       poolOpts.ssl = false
@@ -54,6 +63,8 @@ function buildPool() {
     database: process.env.POSTGRES_DB,
     max: poolMax,
     idleTimeoutMillis: idleTimeoutMs,
+    ssl: sslForPool(),
+    connectionTimeoutMillis: 15_000,
   })
 }
 
