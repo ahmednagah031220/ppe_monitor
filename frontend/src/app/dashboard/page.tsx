@@ -1,9 +1,14 @@
 import React, { useState, useEffect } from 'react'
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, Cell } from 'recharts'
-import { MetricCard, Card, CardHeader, Badge, StatusDot, ProgressBar, Btn, Tag } from '../../components/ui'
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
+import { MetricCard, Card, CardHeader, Badge, StatusDot, ProgressBar, Btn, Tag, useToast } from '../../components/ui'
 import { getViolations, analyticsTrend, zoneStats, cameras, onNewViolation, simulateIncomingViolation } from '../../lib/data'
 import { timeAgo, violationLabel, violationColor, violationDim, violationIcon, statusColor, statusDim, statusLabel } from '../../lib/utils'
+import { subscribeToViolationEvents } from '../../lib/realtime'
+import { hasApiUrl } from '../../lib/api'
+import { useAuth } from '../../lib/auth'
+import { displayPpe } from '../../lib/ppeLabels'
 import type { Violation } from '../../types'
+import { useBreakpoint } from '../../lib/useBreakpoint'
 
 function TooltipContent({ active, payload, label }: any) {
   if (!active || !payload?.length) return null
@@ -21,23 +26,42 @@ function TooltipContent({ active, payload, label }: any) {
 }
 
 export default function DashboardPage() {
+  const { token } = useAuth()
+  const { toast } = useToast()
+  const bp = useBreakpoint()
+  const isMobile = bp === 'mobile'
+  const isTablet = bp === 'tablet'
   const [violations, setViolations] = useState(getViolations)
   const open = violations.filter(v => !v.resolved)
-
-  useEffect(() => {
-    const unsub = onNewViolation(() => setViolations(getViolations()))
-    // Simulate real-time detection every 12–20s
-    const interval = setInterval(() => simulateIncomingViolation(), 12000 + Math.random() * 8000)
-    return () => { unsub(); clearInterval(interval) }
-  }, [])
-
   const onlineCams = cameras.filter(c => c.status === 'online').length
 
+  useEffect(() => {
+    // Mock real-time simulation
+    const unsub = onNewViolation((v) => {
+      setViolations(getViolations())
+      toast.info('🚨 New PPE Violation', `${v.camera_name} · ${violationLabel[v.violation_type]}`)
+    })
+    const interval = setInterval(() => simulateIncomingViolation(), 12000 + Math.random() * 8000)
+
+    // Also subscribe to real WebSocket if API is configured
+    let unsubWS = () => {}
+    if (hasApiUrl()) {
+      unsubWS = subscribeToViolationEvents((evt) => {
+        const d = evt.data
+        const cam = typeof d.camera_name === 'string' ? d.camera_name : 'Unknown'
+        const missing = Array.isArray(d.missing_ppe) ? (d.missing_ppe as string[]).map(displayPpe).join(', ') : ''
+        toast.info('🚨 New PPE Violation', missing ? `${cam} · Missing: ${missing}` : cam)
+      }, token)
+    }
+
+    return () => { unsub(); clearInterval(interval); unsubWS() }
+  }, [token])
+
   return (
-    <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ padding: isMobile ? '16px 16px' : '24px 28px', display: 'flex', flexDirection: 'column', gap: isMobile ? 14 : 20 }}>
 
       {/* KPI Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2,1fr)' : 'repeat(4, minmax(0,1fr))', gap: isMobile ? 10 : 14 }}>
         <MetricCard
           label="Overall Compliance" value="87.4%" delta="+2.1% from yesterday" deltaDir="up" accent="var(--blue)"
           icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>}
@@ -57,7 +81,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Charts Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isTablet || isMobile ? '1fr' : '1fr 340px', gap: 14 }}>
         {/* Trend chart */}
         <Card>
           <CardHeader
@@ -125,18 +149,16 @@ export default function DashboardPage() {
             <div style={{ borderTop: '0.5px solid var(--border)', paddingTop: 14, marginTop: 4 }}>
               <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 600 }}>Detection Confidence</div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <div style={{ flex: 1, background: 'var(--bg-input)', borderRadius: 8, padding: '10px 12px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--green)' }}>0.92</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-3)' }}>avg</div>
-                </div>
-                <div style={{ flex: 1, background: 'var(--bg-input)', borderRadius: 8, padding: '10px 12px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--blue)' }}>0.97</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-3)' }}>max</div>
-                </div>
-                <div style={{ flex: 1, background: 'var(--bg-input)', borderRadius: 8, padding: '10px 12px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--amber)' }}>0.84</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-3)' }}>min</div>
-                </div>
+                {[
+                  { val: '0.92', label: 'avg', color: 'var(--green)' },
+                  { val: '0.97', label: 'max', color: 'var(--blue)' },
+                  { val: '0.84', label: 'min', color: 'var(--amber)' },
+                ].map(s => (
+                  <div key={s.label} style={{ flex: 1, background: 'var(--bg-input)', borderRadius: 8, padding: '10px 12px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: s.color }}>{s.val}</div>
+                    <div style={{ fontSize: 10, color: 'var(--text-3)' }}>{s.label}</div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -144,7 +166,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Zone stats + live feed */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isTablet || isMobile ? '1fr' : '1fr 380px', gap: 14 }}>
         {/* Zone table */}
         <Card style={{ overflow: 'hidden' }}>
           <CardHeader title="Zone Compliance" subtitle="Compliance engine output per zone" right={<Btn size="sm">View All</Btn>} />

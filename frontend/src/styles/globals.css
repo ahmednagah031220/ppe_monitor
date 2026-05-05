@@ -98,3 +98,79 @@ a { text-decoration: none; color: inherit; }
 @keyframes slide-in   { from{opacity:0;transform:translateX(-8px)} to{opacity:1;transform:translateX(0)} }
 
 .animate-in { animation: fade-in 0.25s ease both; }
+
+/* ── Refinements ─────────────────────────────────────────── */
+* { transition-property: none; }
+button, a, [role="button"] {
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+/* Smooth focus ring */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+input, select, textarea { outline: none; }
+
+/* Table row hover */
+tr { transition: background 0.1s ease; }
+
+/* Input focus glow */
+input:focus, select:focus, textarea:focus {
+  border-color: var(--blue) !important;
+  box-shadow: 0 0 0 3px var(--blue-dim);
+}
+
+/* Link reset */
+a { text-decoration: none; color: inherit; }
+
+/* Scrollbar refinement */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-md); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-4); }
+
+/* Modal fade-in */
+@keyframes modal-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+/* Subtle card hover lift */
+.card-hover:hover {
+  box-shadow: 0 4px 24px rgba(0,0,0,0.25);
+  transform: translateY(-1px);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+/* ── Responsive ──────────────────────────────────────────── */
+/* Horizontal scroll for tables on small screens */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* Mobile drawer overlay */
+.drawer-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+  z-index: 199; backdrop-filter: blur(4px);
+  animation: fade-in 0.2s ease both;
+}
+.drawer {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 280px;
+  background: var(--bg-surface); border-right: 0.5px solid var(--border);
+  z-index: 200; overflow-y: auto;
+  animation: slide-in 0.25s ease both;
+  display: flex; flex-direction: column;
+}
+
+/* Responsive page padding */
+@media (max-width: 639px) {
+  .page-inner-responsive { padding: 16px !important; }
+}
+
+/* Table min-width so it scrolls rather than squishes */
+.data-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.data-table-wrap table { min-width: 560px; }
+
+/* Hide on mobile */
+@media (max-width: 639px) {
+  .hide-mobile { display: none !important; }
+}
+@media (min-width: 640px) {
+  .hide-desktop { display: none !important; }
+}
