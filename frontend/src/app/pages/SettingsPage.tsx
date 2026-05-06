@@ -67,12 +67,12 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <div className="p-3 rounded-xl bg-primary/10 text-primary">
           <Settings className="size-8" />
         </div>
         <div>
-          <h1 className="text-4xl font-bold tracking-tight">Settings</h1>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Settings</h1>
           <p className="text-muted-foreground mt-1">
             {isAdmin
               ? "Configure system preferences and monitoring rules"
@@ -82,26 +82,26 @@ export function SettingsPage() {
       </div>
 
       <Tabs defaultValue={isAdmin ? "ppe" : "profile"} key={isAdmin ? "admin-tabs" : "user-tabs"} className="space-y-6">
-        <TabsList className={`grid w-full ${isAdmin ? "grid-cols-5 lg:w-auto" : "grid-cols-1 max-w-xs"}`}>
+        <TabsList className={`inline-flex h-auto w-full justify-start gap-2 overflow-x-auto p-1 ${isAdmin ? "max-w-full" : "max-w-xs"}`}>
           {isAdmin ? (
             <>
-              <TabsTrigger value="ppe" className="gap-2">
+              <TabsTrigger value="ppe" className="shrink-0 gap-2">
                 <Shield className="size-4" />
                 <span className="hidden sm:inline">PPE Rules</span>
               </TabsTrigger>
-              <TabsTrigger value="cameras" className="gap-2">
+              <TabsTrigger value="cameras" className="shrink-0 gap-2">
                 <Camera className="size-4" />
                 <span className="hidden sm:inline">Cameras</span>
               </TabsTrigger>
-              <TabsTrigger value="users" className="gap-2">
+              <TabsTrigger value="users" className="shrink-0 gap-2">
                 <Users className="size-4" />
                 <span className="hidden sm:inline">Users</span>
               </TabsTrigger>
-              <TabsTrigger value="zones" className="gap-2">
+              <TabsTrigger value="zones" className="shrink-0 gap-2">
                 <Shield className="size-4" />
                 <span className="hidden sm:inline">Zones</span>
               </TabsTrigger>
-              <TabsTrigger value="notifications" className="gap-2">
+              <TabsTrigger value="notifications" className="shrink-0 gap-2">
                 <Bell className="size-4" />
                 <span className="hidden sm:inline">Notifications</span>
               </TabsTrigger>

@@ -19,6 +19,30 @@ cp .env.docker.example .env
 
 Then fill secrets and service-specific values before running the stack.
 
+## Frontend and Docs Focus (Current Sprint)
+
+### Frontend responsiveness
+
+- Dashboard, Cameras, and Settings headers are optimized for small screens (smaller mobile title size and stacked layout).
+- Primary actions now keep full-width behavior on mobile where needed (for example "View All Violations" and "Add Camera").
+- Camera cards now handle narrow screens better by stacking content and allowing action wrapping.
+- Settings admin tabs now use horizontal overflow behavior on small screens to avoid compressed tab labels.
+- Navbar includes a dedicated mobile menu trigger so all main routes stay reachable when desktop links are hidden.
+
+### Docs updates needed next
+
+- Add page-by-page responsive acceptance criteria (Dashboard, Cameras, Violations, Analytics, Settings).
+- Add viewport test matrix (`320`, `375`, `768`, `1024`, `1440`) and expected behavior per page.
+- Add a camera-to-model pipeline section documenting:
+  - ingestion trigger source
+  - queue/buffer/backpressure behavior
+  - inference response contract
+  - error handling and retry behavior
+- Add an inference model operations section documenting:
+  - active model version and checkpoint
+  - confidence/NMS defaults
+  - rollback procedure and validation checklist
+
 ### Backend (`backend/.env`)
 
 Required in practice:

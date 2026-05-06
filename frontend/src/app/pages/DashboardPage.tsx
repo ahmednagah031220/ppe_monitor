@@ -54,14 +54,14 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-4xl font-bold tracking-tight">Dashboard</h1>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Dashboard</h1>
           <p className="text-muted-foreground mt-1">
             Real-time PPE compliance monitoring overview
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:justify-end">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-success/30 bg-success/10">
             <div className="relative">
               <Activity className="size-4 text-success" />
@@ -69,8 +69,8 @@ export function DashboardPage() {
             </div>
             <span className="text-xs font-semibold text-success">All Systems Operational</span>
           </div>
-          <Link to="/violations">
-            <Button>View All Violations</Button>
+          <Link className="w-full sm:w-auto" to="/violations">
+            <Button className="w-full sm:w-auto">View All Violations</Button>
           </Link>
         </div>
       </div>
@@ -109,7 +109,7 @@ export function DashboardPage() {
 
       {/* Charts Section */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <Card className="p-6 md:col-span-2">
+        <Card className="p-4 sm:p-6 md:col-span-2">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Violations Over Time</h3>
             <p className="text-sm text-muted-foreground">Daily counts in the last {chartWindowDays} days (server date)</p>
@@ -117,7 +117,7 @@ export function DashboardPage() {
           <ViolationsChart data={chartByDay} />
         </Card>
 
-        <Card className="p-6">
+        <Card className="p-4 sm:p-6">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Compliance Status</h3>
             <p className="text-sm text-muted-foreground">Share of resolved vs open violations (same window)</p>
@@ -127,7 +127,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-6">
+        <Card className="p-4 sm:p-6">
           <div className="space-y-1 mb-6">
             <h3 className="text-lg font-semibold">Violations by Type</h3>
             <p className="text-sm text-muted-foreground">Breakdown of PPE violations (last {chartWindowDays} days)</p>
@@ -136,8 +136,8 @@ export function DashboardPage() {
         </Card>
 
         {/* Live Monitoring Section */}
-        <Card className="p-6">
-          <div className="flex items-center justify-between mb-6">
+        <Card className="p-4 sm:p-6">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <h3 className="text-lg font-semibold">Live Monitoring</h3>
@@ -148,21 +148,21 @@ export function DashboardPage() {
               </div>
               <p className="text-sm text-muted-foreground">Real-time camera feeds</p>
             </div>
-            <Button variant="outline" size="sm">View All</Button>
+            <Button className="w-full sm:w-auto" variant="outline" size="sm">View All</Button>
           </div>
           <LiveCameraFeed />
         </Card>
       </div>
 
       {/* Recent Violations */}
-      <Card className="p-6">
-        <div className="flex items-center justify-between mb-6">
+      <Card className="p-4 sm:p-6">
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <h3 className="text-lg font-semibold">Recent Violations</h3>
             <p className="text-sm text-muted-foreground">Latest PPE compliance issues detected</p>
           </div>
-          <Link to="/violations">
-            <Button variant="outline" size="sm">View All</Button>
+          <Link className="w-full sm:w-auto" to="/violations">
+            <Button className="w-full sm:w-auto" variant="outline" size="sm">View All</Button>
           </Link>
         </div>
         <RecentViolations />

@@ -77,7 +77,7 @@ export function CamerasPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-4xl font-bold tracking-tight">Cameras</h1>
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Cameras</h1>
         <p className="text-muted-foreground mt-1">
           {activeCount}/{cameras.length} cameras active
         </p>
@@ -90,13 +90,13 @@ export function CamerasPage() {
       ) : null}
 
       {isAdmin ? (
-        <Card className="p-4 space-y-3">
+        <Card className="space-y-3 p-4">
           <div className="grid gap-3 md:grid-cols-3">
             <Input placeholder="Camera name" value={name} onChange={(event) => setName(event.target.value)} />
             <Input placeholder="RTSP URL" value={rtspUrl} onChange={(event) => setRtspUrl(event.target.value)} />
             <Input placeholder="Zone ID" value={zoneId} onChange={(event) => setZoneId(event.target.value)} />
           </div>
-          <Button onClick={addCamera}>
+          <Button className="w-full md:w-auto" onClick={addCamera}>
             <Plus className="size-4 mr-2" />
             Add Camera
           </Button>
@@ -105,15 +105,15 @@ export function CamerasPage() {
 
       <div className="grid gap-3">
         {cameras.map((camera) => (
-          <Card key={camera.id} className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3">
+          <Card key={camera.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
               <Camera className="size-5 text-primary" />
-              <div>
-                <p className="font-semibold">{camera.name}</p>
-                <p className="text-sm text-muted-foreground">{camera.zone_name ?? camera.zone_id ?? "No zone"}</p>
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{camera.name}</p>
+                <p className="truncate text-sm text-muted-foreground">{camera.zone_name ?? camera.zone_id ?? "No zone"}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Badge variant={camera.status === "active" ? "default" : camera.status === "error" ? "destructive" : "secondary"}>
                 {camera.status}
               </Badge>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Bell, Moon, Sun, Settings, LogOut, User, Shield } from "lucide-react";
+import { Bell, Menu, Moon, Sun, Settings, LogOut, User, Shield } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Link, useNavigate } from "react-router";
 import { Button } from "../ui/button";
@@ -25,6 +25,15 @@ type ViolationNotice = {
   description: string;
   at: number;
 };
+
+const NAV_ITEMS = [
+  { to: "/", label: "Dashboard" },
+  { to: "/violations", label: "Violations" },
+  { to: "/cameras", label: "Cameras" },
+  { to: "/zones", label: "Zones" },
+  { to: "/analytics", label: "Analytics" },
+  { to: "/settings", label: "Settings" },
+] as const;
 
 export function Navbar() {
   const { theme, setTheme } = useTheme();
@@ -74,29 +83,32 @@ export function Navbar() {
 
             {/* Navigation Links */}
             <nav className="hidden md:flex items-center gap-1">
-              <Link to="/">
-                <Button variant="ghost" size="sm">Dashboard</Button>
-              </Link>
-              <Link to="/violations">
-                <Button variant="ghost" size="sm">Violations</Button>
-              </Link>
-              <Link to="/cameras">
-                <Button variant="ghost" size="sm">Cameras</Button>
-              </Link>
-              <Link to="/zones">
-                <Button variant="ghost" size="sm">Zones</Button>
-              </Link>
-              <Link to="/analytics">
-                <Button variant="ghost" size="sm">Analytics</Button>
-              </Link>
-              <Link to="/settings">
-                <Button variant="ghost" size="sm">Settings</Button>
-              </Link>
+              {NAV_ITEMS.map((item) => (
+                <Link key={item.to} to={item.to}>
+                  <Button variant="ghost" size="sm">{item.label}</Button>
+                </Link>
+              ))}
             </nav>
           </div>
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-2">
+            {/* Keep navigation reachable on mobile where desktop links are hidden. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open navigation menu">
+                  <Menu className="size-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {NAV_ITEMS.map((item) => (
+                  <DropdownMenuItem key={`mobile-${item.to}`} asChild>
+                    <Link to={item.to}>{item.label}</Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             {/* Theme Toggle */}
             <Button
               variant="ghost"
