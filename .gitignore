@@ -66,6 +66,20 @@ node_modules/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+**/.venv/
+.venv/
+
+# Local credential files (never commit)
+*.pem
+
+# Local run / IDE artifact directories
+.run/
+
+# YOLO / Ultralytics weights (large binaries; set MODEL_CHECKPOINT locally)
+inference/*.pt
+
+# MP4 Samples (large binaries; set SAMPLE_VIDEOS locally)
+*.mp4
 
 # ----------------------------
 # Specials
