@@ -50,7 +50,15 @@ export function CardHeader({ title, subtitle, right }: { title: string; subtitle
 }
 
 /* ── Button ────────────────────────────────────────────────── */
-interface BtnProps { onClick?: () => void; children: React.ReactNode; variant?: 'ghost' | 'primary' | 'danger' | 'success'; size?: 'sm' | 'md'; style?: React.CSSProperties; disabled?: boolean; type?: 'button' | 'submit' | 'reset' }
+interface BtnProps {
+  onClick?: React.MouseEventHandler<HTMLButtonElement>
+  children: React.ReactNode
+  variant?: 'ghost' | 'primary' | 'danger' | 'success'
+  size?: 'sm' | 'md'
+  style?: React.CSSProperties
+  disabled?: boolean
+  type?: 'button' | 'submit' | 'reset'
+}
 export function Btn({ onClick, children, variant = 'ghost', size = 'md', style, disabled, type = 'button' }: BtnProps) {
   const base: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', gap: 6,

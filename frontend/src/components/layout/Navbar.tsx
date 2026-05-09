@@ -16,7 +16,7 @@ const adminNav = [
   { path: '/settings', label: 'Settings', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> },
 ]
 
-export default function Navbar() {
+export default function Navbar({ livePipelineReady = null }: { livePipelineReady?: boolean | null }) {
   const { pathname } = useLocation()
   const { user, clearAuth } = useAuth()
   const { theme, toggle } = useTheme()
@@ -80,7 +80,7 @@ export default function Navbar() {
         fontSize: isTablet ? 12 : 13, fontWeight: active ? 600 : 400,
         textDecoration: 'none', whiteSpace: 'nowrap',
         borderBottom: `2px solid ${active ? 'var(--blue)' : 'transparent'}`,
-        alignSelf: 'stretch', alignItems: 'center',
+        alignSelf: 'stretch',
       }}
         onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)' }}
         onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'transparent' }}
@@ -123,7 +123,8 @@ export default function Navbar() {
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', lineHeight: 1.2 }}>PPE Monitor</div>
               <div style={{ fontSize: 10, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <StatusDot color="var(--green)" pulse /> Live
+                <StatusDot color={livePipelineReady === false ? 'var(--amber)' : 'var(--green)'} pulse />
+                {livePipelineReady === false ? ' Degraded' : ' Live'}
               </div>
             </div>
           )}
@@ -158,7 +159,7 @@ export default function Navbar() {
           {/* System dots — desktop only */}
           {bp === 'desktop' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 4px' }}>
-              {[{ label: 'AI', ok: true }, { label: 'DB', ok: true }].map(s => (
+              {[{ label: 'LIVE', ok: livePipelineReady !== false }, { label: 'DB', ok: true }].map(s => (
                 <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--text-3)' }}>
                   <StatusDot color={s.ok ? 'var(--green)' : 'var(--red)'} /> {s.label}
                 </div>
@@ -221,7 +222,7 @@ export default function Navbar() {
                   </div>
                   <div style={{ padding: '10px 16px', borderBottom: '0.5px solid var(--border)' }}>
                     <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-4)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>System</div>
-                    {[{ label: 'AI Model', sub: 'YOLOv8 · Active', color: 'var(--green)' }, { label: 'Redis Queue', sub: 'BullMQ · 12 jobs', color: 'var(--blue)' }, { label: 'Supabase DB', sub: 'PostgreSQL · OK', color: 'var(--green)' }].map(s => (
+                    {[{ label: 'Live Pipeline', sub: livePipelineReady === false ? 'Degraded' : 'Operational', color: livePipelineReady === false ? 'var(--amber)' : 'var(--green)' }, { label: 'Supabase DB', sub: 'PostgreSQL · OK', color: 'var(--green)' }].map(s => (
                       <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                         <StatusDot color={s.color} />
                         <div><div style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-2)' }}>{s.label}</div><div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>{s.sub}</div></div>
@@ -285,7 +286,7 @@ export default function Navbar() {
             {/* System status in drawer */}
             <div style={{ padding: '12px 20px', borderTop: '0.5px solid var(--border)' }}>
               <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-4)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>System</div>
-              {[{ label: 'AI Model', sub: 'YOLOv8 · Active', color: 'var(--green)' }, { label: 'Supabase DB', sub: 'PostgreSQL · OK', color: 'var(--green)' }].map(s => (
+              {[{ label: 'Live Pipeline', sub: livePipelineReady === false ? 'Degraded' : 'Operational', color: livePipelineReady === false ? 'var(--amber)' : 'var(--green)' }, { label: 'Supabase DB', sub: 'PostgreSQL · OK', color: 'var(--green)' }].map(s => (
                 <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                   <StatusDot color={s.color} />
                   <div><div style={{ fontSize: 12, color: 'var(--text-2)' }}>{s.label}</div><div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>{s.sub}</div></div>
