@@ -1,126 +1,40 @@
-// ── Original v3 types (unchanged) ────────────────────────────
-export type ViolationType = 'helmet_missing' | 'vest_missing' | 'gloves_missing'
+import type {
+  CameraDto as SharedCameraDto,
+  LoginResponseDto as SharedLoginResponseDto,
+  ManagedUserDto as SharedManagedUserDto,
+  ViolationDto as SharedViolationDto,
+  WebhookDto as SharedWebhookDto,
+  ZoneDto as SharedZoneDto,
+} from '../../../shared/dto'
 
-export interface Camera {
-  id: string
-  name: string
-  location: string
-  status: 'online' | 'offline' | 'degraded'
-  fps: number
-  resolution: string
-  zone: string
-  lastSeen: string
-}
+export * from './legacy'
 
-export interface Worker {
-  id: string
-  name: string
-  role: string
-  department: string
-  complianceScore: number
-  violations: number
-  avatar: string
-}
+// ── New v4 API DTO types (derived from shared contracts) ─────
+export type ZoneDto = SharedZoneDto & { created_at: string }
 
-export interface Violation {
-  id: string
-  camera_id: string
-  camera_name: string
-  worker_id: string | null
-  worker_name: string | null
-  violation_type: ViolationType
-  image_url: string
-  timestamp: string
-  resolved: boolean
-  zone: string
-  confidence: number
-}
-
-export interface DetectionResult {
-  person: boolean
-  helmet: boolean
-  vest: boolean
-  gloves: boolean
-  confidence: number
-}
-
-export interface AnalyticsStat {
-  day: string
-  violations: number
-  helmet: number
-  vest: number
-  gloves: number
-  compliance: number
-}
-
-export interface ZoneStat {
-  zone: string
-  workers: number
-  compliance: number
-  violations: number
-  status: 'compliant' | 'at-risk' | 'critical'
-}
-
-// ── New v4 API DTO types ──────────────────────────────────────
-export interface ZoneDto {
-  id: string
-  name: string
-  description: string | null
-  required_ppe: string[]
-  is_active: boolean
+export type CameraDto = SharedCameraDto & {
+  zone_name: string | null
   created_at: string
 }
 
-export interface CameraDto {
-  id: string
-  zone_id: string | null
-  zone_name: string | null
-  name: string
-  rtsp_url: string | null
-  inference_fps: number
-  status: 'active' | 'inactive' | 'error'
-  created_at: string
-}
-
-export interface ViolationDto {
-  id: string
-  camera_id: string | null
-  camera_name: string | null
-  zone_id: string | null
-  zone_name: string | null
-  missing_ppe: string[]
-  snapshot_url: string | null
+export type ViolationDto = SharedViolationDto & {
   snapshot_locked: boolean
   snapshot_expires_at: string | null
-  confidence: number | null
-  detected_at: string
-  resolved_at: string | null
   resolved_by: string | null
 }
 
-export interface ManagedUserDto {
-  id: string
-  full_name: string
-  email: string
-  role: 'admin' | 'supervisor'
-  is_active: boolean
-  force_password_change: boolean
-  created_at: string
+export type ViolationUpdatedDto = Pick<
+  ViolationDto,
+  'id' | 'camera_id' | 'zone_id' | 'snapshot_url' | 'video_url' | 'event_id'
+> & {
+  thumbnail_url?: string | null
 }
 
-export interface AlertWebhookDto {
-  id: string
-  name: string
-  url: string
-  secret: string | null
-  is_active: boolean
-  created_at: string
-}
+export type ManagedUserDto = SharedManagedUserDto
 
-export interface LoginResponseDto {
-  token: string
-  user: ManagedUserDto
-}
+export type AlertWebhookDto = SharedWebhookDto
+
+export type LoginResponseDto = SharedLoginResponseDto
 
 export interface ViolationAnalyticsByDay {
   day: string
@@ -128,16 +42,18 @@ export interface ViolationAnalyticsByDay {
 }
 
 export interface ViolationAnalyticsByPpe {
-  ppe: string
-  violations: number
+  type: string
+  count: number
 }
 
 export interface ViolationAnalytics {
+  days?: number
   by_day: ViolationAnalyticsByDay[]
   by_ppe: ViolationAnalyticsByPpe[]
   summary: {
     total: number
     resolved: number
+    unresolved?: number
     compliance_rate: number
   }
 }
