@@ -80,6 +80,7 @@ inference/*.pt
 
 # MP4 Samples (large binaries; set SAMPLE_VIDEOS locally)
 *.mp4
+/inference/*.jpg
 
 # ----------------------------
 # Specials
