@@ -35,12 +35,20 @@ export const initializeRealtime = (server: HttpServer): void => {
   })
 }
 
-export const broadcastViolationCreated = (payload: unknown): void => {
+const broadcastViolationEvent = (event: string, payload: unknown): void => {
   if (!violationWss) return
-  const message = JSON.stringify({ event: 'violation.created', data: payload })
+  const message = JSON.stringify({ event, data: payload })
   for (const client of violationWss.clients) {
     if (client.readyState === client.OPEN) {
       client.send(message)
     }
   }
+}
+
+export const broadcastViolationCreated = (payload: unknown): void => {
+  broadcastViolationEvent('violation.created', payload)
+}
+
+export const broadcastViolationUpdated = (payload: unknown): void => {
+  broadcastViolationEvent('violation.updated', payload)
 }

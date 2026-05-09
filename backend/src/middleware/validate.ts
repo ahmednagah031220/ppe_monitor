@@ -149,6 +149,12 @@ function validateCameraBody(requireName: boolean): Validator {
         return fail('inference_fps must be an integer between 1 and 5')
       }
     }
+    if (typeof obj.detection_confidence !== 'undefined' && obj.detection_confidence !== null) {
+      const threshold = Number(obj.detection_confidence)
+      if (!Number.isFinite(threshold) || threshold < 0.05 || threshold > 1.0) {
+        return fail('detection_confidence must be between 0.05 and 1.0')
+      }
+    }
     if (typeof obj.status === 'string' && !VALID_CAMERA_STATUS.has(obj.status)) {
       return fail('status must be active, inactive, or error')
     }
@@ -187,6 +193,30 @@ const validateCreateViolationBody: Validator = (body) => {
   }
   const invalid = obj.missing_ppe.some((item) => typeof item !== 'string' || !VALID_PPE.has(item.toLowerCase()))
   if (invalid) return fail('missing_ppe contains unsupported PPE values')
+  if (!isNonEmptyString(obj.snapshot_url)) {
+    return fail('snapshot_url is required and must be a non-empty string')
+  }
+  if (typeof obj.event_id !== 'undefined' && obj.event_id !== null) {
+    if (!isNonEmptyString(obj.event_id)) {
+      return fail('event_id must be a non-empty string when provided')
+    }
+  }
+  return ok()
+}
+
+const validateUpdateViolationMediaBody: Validator = (body) => {
+  const obj = asRecord(body)
+  if (!obj) return fail('Body must be a JSON object')
+  const fields = ['video_url', 'thumbnail_url', 'snapshot_url']
+  const provided = fields.filter((field) => typeof obj[field] !== 'undefined')
+  if (provided.length === 0) {
+    return fail('at least one of video_url, thumbnail_url, snapshot_url is required')
+  }
+  for (const field of provided) {
+    if (!isNonEmptyString(obj[field])) {
+      return fail(`${field} must be a non-empty string`)
+    }
+  }
   return ok()
 }
 
@@ -268,6 +298,7 @@ export const validateCreateZone = validateByBody(validateZoneBody(true))
 export const validateUpdateZone = validateByBody(validateZoneBody(false))
 
 export const validateCreateViolation = validateByBody(validateCreateViolationBody)
+export const validateUpdateViolationMedia = validateByBody(validateUpdateViolationMediaBody)
 export const validateBulkReviewViolations = validateByBody(validateBulkReviewBody)
 export const validateReviewViolation = validateByBody(validateReviewBody)
 export const validateSnapshotLock = validateByBody(validateSnapshotLockBody)

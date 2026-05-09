@@ -2,21 +2,37 @@ import { Request, Response } from 'express'
 import pool from '../config/db.js'
 import type { CameraDto } from '../../../shared/dto.js'
 
+async function deactivateCamerasWithoutZone(): Promise<void> {
+  await pool.query(
+    `UPDATE camera
+     SET status = 'inactive'
+     WHERE zone_id IS NULL
+       AND status <> 'inactive'`,
+  )
+}
 
 export const createCamera = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { zone_id, name, rtsp_url, inference_fps, status } = req.body
+    const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
 
     if (!name) {
       res.status(400).json({ error: 'name is required' })
       return
     }
 
+    const effectiveStatus = zone_id ? (status ?? 'active') : 'inactive'
     const { rows } = await pool.query<CameraDto>(
-      `INSERT INTO camera (zone_id, name, rtsp_url, inference_fps, status)
-       VALUES ($1, $2, $3, COALESCE($4, 1), COALESCE($5, 'active'))
+      `INSERT INTO camera (zone_id, name, rtsp_url, inference_fps, detection_confidence, status)
+       VALUES ($1, $2, $3, COALESCE($4, 1), $5, COALESCE($6, 'active'))
        RETURNING *`,
-      [zone_id ?? null, name, rtsp_url ?? null, inference_fps ?? null, status ?? null]
+      [
+        zone_id ?? null,
+        name,
+        rtsp_url ?? null,
+        inference_fps ?? null,
+        detection_confidence ?? null,
+        effectiveStatus,
+      ]
     )
 
     res.status(201).json(rows[0])
@@ -31,6 +47,7 @@ export const createCamera = async (req: Request, res: Response): Promise<void> =
 
 export const getCameras = async (req: Request, res: Response): Promise<void> => {
   try {
+    await deactivateCamerasWithoutZone()
     const { zone_id, status } = req.query
     const conditions: string[] = []
     const params: string[] = []
@@ -83,18 +100,39 @@ export const getCamera = async (req: Request, res: Response): Promise<void> => {
 
 export const updateCamera = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { zone_id, name, rtsp_url, inference_fps, status } = req.body
+    const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
+    const existing = await pool.query<CameraDto>(`SELECT * FROM camera WHERE id = $1`, [req.params.id])
+    if (!existing.rows.length) {
+      res.status(404).json({ error: 'Camera not found' })
+      return
+    }
+    const hasZoneIdField = Object.prototype.hasOwnProperty.call(req.body, 'zone_id')
+    const hasDetectionConfidenceField = Object.prototype.hasOwnProperty.call(req.body, 'detection_confidence')
+    const nextZoneId = hasZoneIdField ? (zone_id ?? null) : (existing.rows[0].zone_id ?? null)
+    const nextDetectionConfidence = hasDetectionConfidenceField
+      ? (detection_confidence ?? null)
+      : existing.rows[0].detection_confidence ?? null
+    const nextStatus = nextZoneId ? (status ?? existing.rows[0].status) : 'inactive'
 
     const { rows } = await pool.query<CameraDto>(
       `UPDATE camera
-       SET zone_id    = COALESCE($1, zone_id),
+       SET zone_id    = $1,
            name       = COALESCE($2, name),
            rtsp_url   = COALESCE($3, rtsp_url),
            inference_fps = COALESCE($4, inference_fps),
-           status     = COALESCE($5, status)
-       WHERE id = $6
+           detection_confidence = $5,
+           status     = $6
+       WHERE id = $7
        RETURNING *`,
-      [zone_id, name, rtsp_url, inference_fps, status, req.params.id]
+      [
+        nextZoneId,
+        name,
+        rtsp_url,
+        inference_fps,
+        nextDetectionConfidence,
+        nextStatus,
+        req.params.id,
+      ]
     )
 
     if (!rows.length) {

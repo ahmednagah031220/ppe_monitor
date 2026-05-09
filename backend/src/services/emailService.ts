@@ -31,8 +31,6 @@ const transporter =
       })
     : null
 
-export const isEmailConfigured = (): boolean => Boolean(transporter && fromEmail)
-
 export const sendEmail = async (to: string, subject: string, html: string): Promise<void> => {
   if (!transporter || !fromEmail) {
     console.warn('[email] SMTP not configured; skipping send')
