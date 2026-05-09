@@ -1,34 +1,37 @@
 import os
 import uuid
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 
 
-def require_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Missing required environment variable: {name}")
-    return value
+def read_env(name: str) -> str:
+    return os.getenv(name, "").strip()
 
 
-SUPABASE_URL = require_env("SUPABASE_URL")
-SUPABASE_KEY = require_env("SUPABASE_SERVICE_KEY")
-STORAGE_BUCKET = require_env("SUPABASE_SNAPSHOT_BUCKET")
+SUPABASE_URL = read_env("SUPABASE_URL")
+SUPABASE_KEY = read_env("SUPABASE_SERVICE_KEY")
+STORAGE_BUCKET = read_env("SUPABASE_SNAPSHOT_BUCKET")
+LOCAL_SNAPSHOT_DIR = Path(read_env("LOCAL_SNAPSHOT_DIR") or "snapshots").resolve()
+LOCAL_SNAPSHOT_BASE_URL = read_env("LOCAL_SNAPSHOT_BASE_URL") or "http://localhost:8000/snapshots"
 
 
-def _headers() -> dict:
+def _headers(content_type: str) -> dict:
     return {
         "apikey": SUPABASE_KEY,
         "Authorization": f"Bearer {SUPABASE_KEY}",
-        "Content-Type": "image/jpeg",
+        "Content-Type": content_type,
     }
 
 
 async def upload_snapshot(
-    jpeg_bytes: bytes,
+    media_bytes: bytes,
     camera_id: str,
     detected_at: datetime,
+    extension: str = "jpg",
+    content_type: str = "image/jpeg",
+    stem: str | None = None,
 ) -> str:
     """
     Upload a JPEG snapshot to Supabase Storage.
@@ -40,11 +43,20 @@ async def upload_snapshot(
         RuntimeError if upload fails.
     """
     ts   = detected_at.strftime("%Y%m%d_%H%M%S")
-    name = f"{camera_id}/{ts}_{uuid.uuid4().hex[:8]}.jpg"
+    safe_ext = extension.strip(".").lower() or "jpg"
+    base = stem or f"{ts}_{uuid.uuid4().hex[:8]}"
+    name = f"{camera_id}/{base}.{safe_ext}"
+
+    if not SUPABASE_URL or not SUPABASE_KEY or not STORAGE_BUCKET:
+        path = LOCAL_SNAPSHOT_DIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(media_bytes)
+        return f"{LOCAL_SNAPSHOT_BASE_URL}/{name}"
+
     url  = f"{SUPABASE_URL}/storage/v1/object/{STORAGE_BUCKET}/{name}"
 
     async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.post(url, content=jpeg_bytes, headers=_headers())
+        resp = await client.post(url, content=media_bytes, headers=_headers(content_type))
 
     if resp.status_code not in (200, 201):
         raise RuntimeError(

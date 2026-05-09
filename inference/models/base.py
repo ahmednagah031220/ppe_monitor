@@ -23,7 +23,7 @@ class PPEDetector(ABC):
     """
 
     @abstractmethod
-    def detect(self, frame: np.ndarray) -> list[Detection]:
+    def detect(self, frame: np.ndarray, confidence_threshold: float | None = None) -> list[Detection]:
         """
         Run detection on a single BGR frame.
 
