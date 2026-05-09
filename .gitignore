@@ -79,8 +79,16 @@ __pycache__/
 inference/*.pt
 
 # MP4 Samples (large binaries; set SAMPLE_VIDEOS locally)
+samples/
 *.mp4
 /inference/*.jpg
+
+# Inference runtime uploads / snapshots (never commit)
+inference/snapshots/
+
+# Local Python venv per package (optional)
+inference/.venv/
+ingestion/.venv/
 
 # ----------------------------
 # Specials
