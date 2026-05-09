@@ -1,0 +1,257 @@
+"""Lifecycle tests for the per-track ViolationEvent flow.
+
+Covers:
+- a new track id at violation time opens a new event and is reported via
+  ``update_with_results`` so callers can synchronously upload a snapshot
+- subsequent frames with the same track id extend the same event instead of
+  opening a duplicate
+- once ``post_record_min_sec`` elapses the recording window closes (Phase A)
+  and the event is returned by ``sweep`` for video upload, but stays in the
+  active set so we keep tracking the still-in-view person
+- once the track is silent past ``post_record_grace_sec`` the event is dropped
+  from the active set and the track id is locked to suppress reopens (Phase B)
+- a brand-new track id always opens a separate event
+- the hard cap forces both phases for runaway events
+- the rolling pre-buffer seeds new events with up to PRE_RECORD_SEC of frames
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+
+from core.compliance import ViolationResult
+from core.events import EventManager, FrameRecord
+
+
+def _frame(detected_at: datetime, results: list[ViolationResult] | None = None) -> FrameRecord:
+    bgr = np.zeros((4, 4, 3), dtype=np.uint8)
+    return FrameRecord(detected_at=detected_at, bgr=bgr, results=results or [])
+
+
+def _violation(track_id: str, missing: list[str], confidence: float = 0.9) -> ViolationResult:
+    return ViolationResult(
+        person_id=track_id,
+        bbox=[0.0, 0.0, 10.0, 10.0],
+        ppe_status={ppe: False for ppe in missing},
+        violation=True,
+        missing_ppe=list(missing),
+        confidence=confidence,
+    )
+
+
+def _ok(track_id: str) -> ViolationResult:
+    return ViolationResult(
+        person_id=track_id,
+        bbox=[0.0, 0.0, 10.0, 10.0],
+        ppe_status={"helmet": True},
+        violation=False,
+        missing_ppe=[],
+        confidence=0.9,
+    )
+
+
+def _make_manager(**overrides) -> EventManager:
+    defaults = dict(
+        pre_record_sec=10.0,
+        post_record_min_sec=2.0,
+        post_record_grace_sec=1.5,
+        event_max_duration_sec=300.0,
+        rolling_buffer_max_frames=80,
+    )
+    defaults.update(overrides)
+    return EventManager(**defaults)
+
+
+@pytest.mark.asyncio
+async def test_update_returns_opened_events_only_for_new_tracks():
+    manager = _make_manager()
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    record_a = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", record_a)
+    opened = await manager.update_with_results("cam1", record_a)
+    assert len(opened) == 1
+    assert opened[0].track_id == "trk_1"
+    assert opened[0].trigger_frame is record_a
+
+    record_b = _frame(t0 + timedelta(seconds=0.5), [_violation("trk_1", ["helmet", "vest"])])
+    await manager.record_frame("cam1", record_b)
+    opened_again = await manager.update_with_results("cam1", record_b)
+    assert opened_again == [], "same track id must not open a second event"
+    assert manager.active_event_count("cam1") == 1
+
+
+@pytest.mark.asyncio
+async def test_recording_window_closes_after_post_record_min_sec():
+    manager = _make_manager(post_record_min_sec=2.0, post_record_grace_sec=10.0)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+
+    early = await manager.sweep(t0 + timedelta(seconds=1.0))
+    assert early == [], "recording window should still be open at t<min"
+
+    ready = await manager.sweep(t0 + timedelta(seconds=2.5))
+    assert len(ready) == 1
+    assert ready[0].recording_complete is True
+    # Track has not been silent long enough to retire — event still active.
+    assert manager.active_event_count("cam1") == 1
+
+
+@pytest.mark.asyncio
+async def test_track_silence_retires_event_and_locks_track_id():
+    manager = _make_manager(post_record_min_sec=2.0, post_record_grace_sec=1.0)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+
+    keep = _frame(t0 + timedelta(seconds=2.0), [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", keep)
+    await manager.update_with_results("cam1", keep)
+
+    ready = await manager.sweep(t0 + timedelta(seconds=4.0))
+    assert any(e.track_id == "trk_1" for e in ready)
+    assert manager.active_event_count("cam1") == 0
+
+    # Track id is now locked — a violation result with the same id does NOT
+    # spawn a fresh event until the lock cools down.
+    replay = _frame(
+        t0 + timedelta(seconds=4.1), [_violation("trk_1", ["helmet"])],
+    )
+    await manager.record_frame("cam1", replay)
+    opened = await manager.update_with_results("cam1", replay)
+    assert opened == []
+    assert manager.active_event_count("cam1") == 0
+
+
+@pytest.mark.asyncio
+async def test_short_event_still_produces_video_via_phase_b_force_close():
+    manager = _make_manager(post_record_min_sec=20.0, post_record_grace_sec=0.5)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+
+    # Track disappears immediately; well below post_record_min_sec.
+    ready = await manager.sweep(t0 + timedelta(seconds=1.0))
+    assert len(ready) == 1, "Phase B must force-close so short events still get video"
+    assert ready[0].recording_complete is True
+    assert manager.active_event_count("cam1") == 0
+
+
+@pytest.mark.asyncio
+async def test_new_track_id_opens_a_separate_event():
+    manager = _make_manager(post_record_min_sec=1.0, post_record_grace_sec=0.5)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+    await manager.sweep(t0 + timedelta(seconds=3))
+    assert manager.active_event_count("cam1") == 0
+
+    later = _frame(t0 + timedelta(seconds=5), [_violation("trk_2", ["helmet"])])
+    await manager.record_frame("cam1", later)
+    opened = await manager.update_with_results("cam1", later)
+    assert len(opened) == 1
+    assert opened[0].track_id == "trk_2"
+    assert manager.active_event_count("cam1") == 1
+
+
+@pytest.mark.asyncio
+async def test_hard_cap_finalizes_runaway_event():
+    manager = _make_manager(
+        post_record_min_sec=2.0, post_record_grace_sec=10.0, event_max_duration_sec=5.0,
+    )
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+
+    keep_alive = _frame(t0 + timedelta(seconds=4), [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", keep_alive)
+    await manager.update_with_results("cam1", keep_alive)
+
+    ready = await manager.sweep(t0 + timedelta(seconds=6))
+    assert len(ready) >= 1
+    assert ready[0].track_id == "trk_1"
+    # Hard cap retires from active too.
+    assert manager.active_event_count("cam1") == 0
+
+
+@pytest.mark.asyncio
+async def test_pre_buffer_seeds_event_with_recent_frames():
+    manager = _make_manager(rolling_buffer_max_frames=64)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    for i in range(5):
+        record = _frame(t0 + timedelta(seconds=i), [_ok("trk_1")])
+        await manager.record_frame("cam1", record)
+        await manager.update_with_results("cam1", record)
+    assert manager.active_event_count("cam1") == 0
+
+    violation_frame = _frame(t0 + timedelta(seconds=5), [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", violation_frame)
+    opened = await manager.update_with_results("cam1", violation_frame)
+    assert len(opened) == 1
+    event = opened[0]
+    assert len(event.pre_buffer) >= 5, "pre-buffer should include the last seen frames"
+    assert event.trigger_frame is violation_frame
+
+
+@pytest.mark.asyncio
+async def test_record_started_drains_after_recording_started():
+    manager = _make_manager()
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    record = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", record)
+    opened = await manager.update_with_results("cam1", record)
+    assert manager.drain_started(t0) == [], "started events are gated on record_started"
+    manager.record_started(opened, t0)
+    drained = manager.drain_started(t0 + timedelta(seconds=1))
+    assert len(drained) == 1
+    assert drained[0].track_id == "trk_1"
+
+
+@pytest.mark.asyncio
+async def test_drain_finalized_returns_only_after_record_for_delivery():
+    manager = _make_manager(post_record_min_sec=1.0, post_record_grace_sec=1.0)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    seed = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", seed)
+    await manager.update_with_results("cam1", seed)
+    ready = await manager.sweep(t0 + timedelta(seconds=5))
+    assert len(ready) == 1
+
+    assert manager.drain_finalized(t0 + timedelta(seconds=6)) == []
+
+    manager.record_for_delivery(ready, t0 + timedelta(seconds=6))
+    drained = manager.drain_finalized(t0 + timedelta(seconds=10))
+    assert len(drained) == 1
+
+
+@pytest.mark.asyncio
+async def test_force_finalize_all_drains_active_events():
+    manager = _make_manager()
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    record = _frame(t0, [_violation("trk_1", ["helmet"])])
+    await manager.record_frame("cam1", record)
+    await manager.update_with_results("cam1", record)
+    assert manager.active_event_count("cam1") == 1
+
+    finalized = await manager.force_finalize_all(t0 + timedelta(seconds=1))
+    assert len(finalized) == 1
+    assert finalized[0].recording_complete is True
+    assert manager.active_event_count("cam1") == 0

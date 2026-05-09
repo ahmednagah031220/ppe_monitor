@@ -70,10 +70,4 @@ function buildPool() {
 
 const pool = buildPool()
 
-export async function connectDB(): Promise<void> {
-  const client = await pool.connect()
-  console.log('Database connected')
-  client.release()
-}
-
 export default pool

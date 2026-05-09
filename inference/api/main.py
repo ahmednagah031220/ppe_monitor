@@ -1,22 +1,27 @@
+import asyncio
 import io
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from core.annotator import annotate_frame, encode_jpeg
+from core.annotator import annotate_frame, encode_jpeg, encode_mp4_clip
 from core.compliance import ViolationResult, check_compliance
+from core.events import EventManager, FrameRecord, ViolationEvent
+from core.logger import get_logger
 from core.storage import upload_snapshot
-from models.base import PPEDetector
-from models.factory import load_detector
+from models.manager import ModelRegistry
+
 
 def require_env(name: str) -> str:
     value = os.getenv(name, "").strip()
@@ -24,26 +29,139 @@ def require_env(name: str) -> str:
         raise RuntimeError(f"Missing required environment variable: {name}")
     return value
 
+
+def _bounded_float(name: str, default: float, low: float, high: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(low, min(high, float(raw)))
+    except ValueError:
+        return default
+
+
+def _bounded_int(name: str, default: int, low: int, high: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(low, min(high, int(raw)))
+    except ValueError:
+        return default
+
+
 DEFAULT_REQUIRED_PPE = require_env("DEFAULT_REQUIRED_PPE")
+EVIDENCE_VIDEO_FPS = _bounded_int("EVIDENCE_VIDEO_FPS", 6, 1, 15)
+PRE_RECORD_SEC = _bounded_float("PRE_RECORD_SEC", 10.0, 2.0, 60.0)
+# Default 2s post window keeps the realtime "snapshot now, video shortly after"
+# UX promised by the plan; can be increased per environment via env var.
+POST_RECORD_MIN_SEC = _bounded_float("POST_RECORD_MIN_SEC", 2.0, 0.0, 600.0)
+POST_RECORD_GRACE_SEC = _bounded_float("POST_RECORD_GRACE_SEC", 1.5, 0.1, 30.0)
+EVENT_MAX_DURATION_SEC = _bounded_float("EVENT_MAX_DURATION_SEC", 300.0, POST_RECORD_MIN_SEC, 3600.0)
+SWEEP_INTERVAL_SEC = _bounded_float("SWEEP_INTERVAL_SEC", 1.0, 0.25, 30.0)
 INFERENCE_CORS_ORIGINS = [
     origin.strip()
     for origin in require_env("INFERENCE_CORS_ORIGINS").split(",")
     if origin.strip()
 ]
 
+# Sized so the rolling pre-buffer covers PRE_RECORD_SEC + a small headroom and
+# active events that grow up to EVENT_MAX_DURATION_SEC are bounded by frame rate.
+ROLLING_BUFFER_FRAMES = max(8, int((PRE_RECORD_SEC + 2.0) * EVIDENCE_VIDEO_FPS))
+
 
 # ── State ─────────────────────────────────────────────────────────────────────
-detector: PPEDetector | None = None
+model_registry: ModelRegistry = ModelRegistry()
+event_manager: EventManager = EventManager(
+    pre_record_sec=PRE_RECORD_SEC,
+    post_record_min_sec=POST_RECORD_MIN_SEC,
+    post_record_grace_sec=POST_RECORD_GRACE_SEC,
+    event_max_duration_sec=EVENT_MAX_DURATION_SEC,
+    rolling_buffer_max_frames=ROLLING_BUFFER_FRAMES,
+)
+logger = get_logger("inference")
+
+# ByteTrack state lives inside the YOLO model instance, so concurrent
+# detect() calls on the same camera would corrupt the tracker. Serialize
+# per-camera with a lazy lock map; different cameras still run in parallel.
+_camera_detect_locks: dict[str, asyncio.Lock] = {}
+_camera_locks_guard: asyncio.Lock = asyncio.Lock()
+
+
+async def _detect_lock_for(camera_id: str) -> asyncio.Lock:
+    async with _camera_locks_guard:
+        lock = _camera_detect_locks.get(camera_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            _camera_detect_locks[camera_id] = lock
+        return lock
+
+# Track which cameras we've already warned about for missing
+# `confidence_threshold` so we log the fallback once per camera.
+_DEFAULT_THRESHOLD_WARNED: set[str] = set()
+
+
+def _warn_default_threshold_once(camera_id: str) -> None:
+    if camera_id in _DEFAULT_THRESHOLD_WARNED:
+        return
+    _DEFAULT_THRESHOLD_WARNED.add(camera_id)
+    logger.info(
+        "No confidence_threshold provided for camera %s; using detector default",
+        camera_id,
+    )
+
+
+async def _sweeper_loop(stop_event: asyncio.Event) -> None:
+    """Background task: finalize events even when no /detect calls arrive for a camera."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=SWEEP_INTERVAL_SEC)
+        except asyncio.TimeoutError:
+            pass
+        else:
+            break
+
+        try:
+            now = datetime.now(timezone.utc)
+            finalized = await event_manager.sweep(now)
+            for event in finalized:
+                await _finalize_event_media(event)
+            if finalized:
+                event_manager.record_for_delivery(finalized, now)
+        except Exception as e:
+            logger.warning(f"Sweeper iteration failed: {e}")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global detector
-    print("[inference] Loading model…")
-    detector = load_detector()
-    print(f"[inference] Model ready ✓")
-    yield
-    print("[inference] Shutting down.")
+    logger.info("Bootstrapping model registry…")
+    await model_registry.bootstrap_default(version="default")
+    logger.info("Model registry ready ✓")
+
+    stop_event = asyncio.Event()
+    sweeper_task = asyncio.create_task(_sweeper_loop(stop_event), name="event-sweeper")
+    try:
+        yield
+    finally:
+        logger.info("Shutting down — draining active events.")
+        stop_event.set()
+        sweeper_task.cancel()
+        try:
+            await sweeper_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+        try:
+            now = datetime.now(timezone.utc)
+            stragglers = await event_manager.force_finalize_all(now)
+            for event in stragglers:
+                await _finalize_event_media(event)
+            if stragglers:
+                event_manager.record_for_delivery(stragglers, now)
+        except Exception as e:
+            logger.warning(f"Force finalize on shutdown failed: {e}")
+        await model_registry.shutdown()
+        logger.info("Shutdown complete.")
 
 
 # ── App ───────────────────────────────────────────────────────────────────────
@@ -59,6 +177,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.mount("/snapshots", StaticFiles(directory=Path("snapshots"), check_dir=False), name="snapshots")
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
@@ -71,86 +190,328 @@ class DetectionOut(BaseModel):
     confidence: float
 
 
+class StartedEventOut(BaseModel):
+    id: str
+    camera_id: str
+    track_id: str
+    started_at: str
+    missing_ppe: list[str]
+    confidence: float
+    snapshot_url: str
+
+
+class FinalizedEventOut(BaseModel):
+    id: str
+    camera_id: str
+    track_id: str
+    started_at: str
+    ended_at: str
+    missing_ppe: list[str]
+    confidence: float
+    snapshot_url: str | None = None
+    video_url: str | None = None
+    thumbnail_url: str | None = None
+
+
 class DetectResponse(BaseModel):
     camera_id: str
     timestamp: str
+    model_version: str
     detections: list[DetectionOut]
     snapshot_url: str | None = None
+    started_events: list[StartedEventOut] = []
+    finalized_events: list[FinalizedEventOut] = []
+
+
+class ModelLoadRequest(BaseModel):
+    version: str
+    model_class: str
+    checkpoint: str | None = None
+    activate: bool = False
+
+
+class ModelSwitchResponse(BaseModel):
+    active_version: str
+    loaded_versions: list[str]
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def decode_frame(data: bytes) -> np.ndarray:
     """Decode uploaded image bytes to a BGR numpy array."""
     image = Image.open(io.BytesIO(data)).convert("RGB")
-    arr   = np.array(image)
-    return arr[:, :, ::-1].copy()   # RGB → BGR
+    arr = np.array(image)
+    return arr[:, :, ::-1].copy()  # RGB → BGR
+
+
+async def _capture_started_snapshot(event: ViolationEvent) -> bool:
+    """Encode and upload the annotated trigger JPEG for a freshly-opened event.
+
+    Returns ``True`` on success and stores the URL on ``event.snapshot_url``.
+    Returns ``False`` if encoding/upload fails — the caller MUST drop the
+    event in that case so we never emit a violation without a snapshot.
+    """
+    record = event.trigger_frame
+    if record is None:
+        logger.warning(f"Event {event.id[:8]} has no trigger frame; cannot snapshot")
+        return False
+    try:
+        annotated = annotate_frame(record.bgr, record.results)
+        jpeg = encode_jpeg(annotated)
+        stem = f"{event.started_at.strftime('%Y%m%d_%H%M%S')}_{event.id[:8]}_start"
+        url = await upload_snapshot(
+            jpeg,
+            event.camera_id,
+            event.started_at,
+            extension="jpg",
+            content_type="image/jpeg",
+            stem=stem,
+        )
+        event.snapshot_url = url
+        logger.info(
+            f"Event {event.id[:8]} started track={event.track_id} "
+            f"missing={sorted(event.missing_ppe)} snapshot={url}"
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Event {event.id[:8]} snapshot upload failed: {e}")
+        return False
+
+
+async def _finalize_event_media(event: ViolationEvent) -> None:
+    """Encode and upload the MP4 + final thumbnail for a recording-complete event.
+
+    Idempotent: a second call short-circuits because ``video_url`` is set.
+    The trigger ``snapshot_url`` is captured separately at event start, so this
+    only produces deferred video evidence.
+    """
+    if event.video_url:
+        return
+    frames = event.all_frames()
+    if not frames:
+        logger.warning(f"Event {event.id[:8]} recording-complete with zero frames")
+        return
+
+    annotated = [annotate_frame(record.bgr, record.results) for record in frames]
+    # Spec: clip = pre_record_sec + post_record_min_sec, capped to keep the
+    # encoder responsive. We also clamp to the actual buffered duration so a
+    # tiny event isn't padded to a full 12s.
+    spec_duration = PRE_RECORD_SEC + POST_RECORD_MIN_SEC
+    actual_duration = len(annotated) / max(1, EVIDENCE_VIDEO_FPS)
+    duration_sec = min(60.0, max(1.0, min(spec_duration, actual_duration)))
+    stem = f"{event.started_at.strftime('%Y%m%d_%H%M%S')}_{event.id[:8]}"
+
+    try:
+        mp4_bytes = await asyncio.to_thread(
+            encode_mp4_clip, annotated, duration_sec, EVIDENCE_VIDEO_FPS,
+        )
+        video_url = await upload_snapshot(
+            mp4_bytes,
+            event.camera_id,
+            event.started_at,
+            extension="mp4",
+            content_type="video/mp4",
+            stem=stem,
+        )
+        thumbnail_jpeg = encode_jpeg(annotated[-1])
+        thumbnail_url = await upload_snapshot(
+            thumbnail_jpeg,
+            event.camera_id,
+            event.started_at,
+            extension="jpg",
+            content_type="image/jpeg",
+            stem=f"{stem}_thumb",
+        )
+        event.video_url = video_url
+        event.thumbnail_url = thumbnail_url
+        logger.info(
+            f"Event {event.id[:8]} video ready track={event.track_id} "
+            f"frames={len(annotated)} url={video_url}"
+        )
+    except Exception as e:
+        logger.warning(f"Event {event.id[:8]} video finalize failed: {e}")
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 @app.get("/health")
-def health():
-    return {"status": "ok", "model_loaded": detector is not None}
+async def health():
+    model_health = await model_registry.health()
+    return {
+        "status": "ok",
+        "model_loaded": model_health.get("active_version") is not None,
+        "active_model_version": model_health.get("active_version"),
+        "loaded_model_versions": model_health.get("loaded_versions", []),
+        "active_events": event_manager.active_event_count(),
+    }
+
+
+@app.get("/models")
+async def list_models():
+    return {"models": await model_registry.list_models()}
+
+
+@app.get("/models/health")
+async def models_health():
+    return await model_registry.health()
+
+
+@app.get("/models/health/{version}")
+async def model_health(version: str):
+    try:
+        return await model_registry.health(version)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/models/load")
+async def load_model(req: ModelLoadRequest):
+    try:
+        entry = await model_registry.load_model(
+            version=req.version.strip(),
+            model_class=req.model_class.strip(),
+            checkpoint=req.checkpoint.strip() if req.checkpoint else None,
+            activate=req.activate,
+        )
+        return {
+            "version": entry.version,
+            "active": entry.active,
+            "loaded_at": entry.loaded_at.isoformat(),
+        }
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        logger.exception("Model load failed")
+        raise HTTPException(500, f"Model load failed: {exc}")
+
+
+@app.post("/models/switch/{version}", response_model=ModelSwitchResponse)
+async def switch_model(version: str):
+    try:
+        await model_registry.activate(version.strip())
+        state = await model_registry.health()
+        return ModelSwitchResponse(
+            active_version=str(state["active_version"]),
+            loaded_versions=list(state["loaded_versions"]),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/models/rollback", response_model=ModelSwitchResponse)
+async def rollback_model():
+    try:
+        await model_registry.rollback()
+        state = await model_registry.health()
+        return ModelSwitchResponse(
+            active_version=str(state["active_version"]),
+            loaded_versions=list(state["loaded_versions"]),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/models/{version}")
+async def unload_model(version: str, force: bool = False):
+    try:
+        await model_registry.unload(version.strip(), force=force)
+        return {"status": "ok", "unloaded": version}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/detect", response_model=DetectResponse)
 async def detect(
-    frame:        UploadFile = File(..., description="JPEG or PNG frame"),
-    camera_id:    str        = Form(...),
-    timestamp:    str        = Form(..., description="ISO8601 timestamp"),
-    required_ppe: str        = Form(
+    frame: UploadFile = File(..., description="JPEG or PNG frame"),
+    camera_id: str = Form(...),
+    timestamp: str = Form(..., description="ISO8601 timestamp"),
+    required_ppe: str = Form(
         default=DEFAULT_REQUIRED_PPE,
-        description="Comma-separated list of required PPE for this zone"
+        description="Comma-separated list of required PPE for this zone",
+    ),
+    confidence_threshold: float | None = Form(
+        default=None,
+        description="Optional per-camera confidence override (0.05 - 1.0)",
+    ),
+    model_version: str | None = Form(
+        default=None,
+        description="Optional model version override. Defaults to active version.",
     ),
 ):
-    """
-    Run PPE detection on a single frame.
+    """Run PPE detection on a single frame.
 
-    - Accepts multipart/form-data with a frame image + metadata
-    - Returns structured detections with violation flags
-    - Uploads an annotated snapshot to Supabase Storage if any violation found
+    - Decodes the upload, runs the detector + compliance check, and updates the
+      per-track event lifecycle.
+    - Encoding and upload happen only on event finalization (event end), not
+      per frame, so /detect stays fast.
+    - Returns recently finalized events so the ingestion worker can post one
+      violation per real event.
     """
-    if detector is None:
-        raise HTTPException(503, "Model not loaded yet")
-
-    # ── Decode frame ──────────────────────────────────────────────────────────
     raw = await frame.read()
     try:
         bgr = decode_frame(raw)
     except Exception as e:
         raise HTTPException(400, f"Invalid image: {e}")
 
-    # ── Parse timestamp ───────────────────────────────────────────────────────
     try:
         detected_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
     except ValueError:
         detected_at = datetime.now(timezone.utc)
+    if detected_at.tzinfo is None:
+        detected_at = detected_at.replace(tzinfo=timezone.utc)
 
-    # ── Parse required_ppe ────────────────────────────────────────────────────
     zone_required = [p.strip() for p in required_ppe.split(",") if p.strip()]
+    if confidence_threshold is not None and not (0.05 <= confidence_threshold <= 1.0):
+        raise HTTPException(400, "confidence_threshold must be between 0.05 and 1.0")
+    if confidence_threshold is None:
+        _warn_default_threshold_once(camera_id)
 
-    # ── Inference ─────────────────────────────────────────────────────────────
-    raw_detections = detector.detect(bgr)
+    requested_model_version = model_version.strip() if model_version else None
+    try:
+        lease = await model_registry.acquire(requested_model_version)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
 
-    # ── Compliance check ──────────────────────────────────────────────────────
+    detect_lock = await _detect_lock_for(camera_id)
+    try:
+        async with detect_lock:
+            raw_detections = lease.detector.detect(
+                bgr, confidence_threshold=confidence_threshold,
+            )
+    finally:
+        await lease.release()
     results: list[ViolationResult] = check_compliance(raw_detections, zone_required)
 
-    # ── Snapshot upload (only on violations) ──────────────────────────────────
-    snapshot_url: str | None = None
-    has_violation = any(r.violation for r in results)
+    record = FrameRecord(detected_at=detected_at, bgr=bgr, results=results)
+    await event_manager.record_frame(camera_id, record)
+    opened_events = await event_manager.update_with_results(camera_id, record)
 
-    if has_violation:
-        try:
-            annotated  = annotate_frame(bgr, results)
-            jpeg_bytes = encode_jpeg(annotated)
-            snapshot_url = await upload_snapshot(jpeg_bytes, camera_id, detected_at)
-        except Exception as e:
-            # Non-fatal — log and continue; violation is still returned
-            print(f"[inference] Snapshot upload failed: {e}")
+    # Snapshot upload happens synchronously on the hot path so we honour the
+    # "no snapshot, no violation" invariant. Local-disk uploads are sub-ms;
+    # Supabase uploads add a few ms but the call still keeps p95 well under
+    # the per-frame budget at production fps.
+    snapshot_ready: list[ViolationEvent] = []
+    for event in opened_events:
+        if await _capture_started_snapshot(event):
+            snapshot_ready.append(event)
+    if snapshot_ready:
+        event_manager.record_started(snapshot_ready, detected_at)
 
-    # ── Response ──────────────────────────────────────────────────────────────
+    ready_for_video = await event_manager.sweep(detected_at)
+    for event in ready_for_video:
+        await _finalize_event_media(event)
+    if ready_for_video:
+        event_manager.record_for_delivery(ready_for_video, detected_at)
+
+    started_recent = event_manager.drain_started(detected_at)
+    finalized_recent = event_manager.drain_finalized(detected_at)
+
     return DetectResponse(
         camera_id=camera_id,
         timestamp=detected_at.isoformat(),
+        model_version=lease.version,
         detections=[
             DetectionOut(
                 person_id=r.person_id,
@@ -162,5 +523,52 @@ async def detect(
             )
             for r in results
         ],
-        snapshot_url=snapshot_url,
+        snapshot_url=None,
+        started_events=[
+            StartedEventOut(
+                id=event.id,
+                camera_id=event.camera_id,
+                track_id=event.track_id,
+                started_at=event.started_at.isoformat(),
+                missing_ppe=sorted(event.missing_ppe),
+                confidence=round(float(event.confidence_max), 3),
+                snapshot_url=str(event.snapshot_url),
+            )
+            for event in started_recent
+            if event.snapshot_url
+        ],
+        finalized_events=[
+            FinalizedEventOut(
+                id=event.id,
+                camera_id=event.camera_id,
+                track_id=event.track_id,
+                started_at=event.started_at.isoformat(),
+                ended_at=(event.finalized_at or event.last_seen_at).isoformat(),
+                missing_ppe=sorted(event.missing_ppe),
+                confidence=round(float(event.confidence_max), 3),
+                snapshot_url=event.snapshot_url,
+                video_url=event.video_url,
+                thumbnail_url=event.thumbnail_url,
+            )
+            for event in finalized_recent
+        ],
+    )
+
+
+@app.post("/predict", response_model=DetectResponse)
+async def predict(
+    frame: UploadFile = File(..., description="JPEG or PNG frame"),
+    camera_id: str = Form(...),
+    timestamp: str = Form(...),
+    required_ppe: str = Form(default=DEFAULT_REQUIRED_PPE),
+    confidence_threshold: float | None = Form(default=None),
+    model_version: str | None = Form(default=None),
+):
+    return await detect(
+        frame=frame,
+        camera_id=camera_id,
+        timestamp=timestamp,
+        required_ppe=required_ppe,
+        confidence_threshold=confidence_threshold,
+        model_version=model_version,
     )

@@ -8,7 +8,12 @@ import sys
 import os
 
 from dotenv import load_dotenv
+
+from core.logger import get_logger
+
 load_dotenv()
+
+_log = get_logger("inference.camera_viewer")
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -73,7 +78,7 @@ class CameraStream:
     def _capture(self):
         frame_bytes = self.w * self.h * 3
         while self.running:
-            print(f"[{self.name}] Connecting...")
+            _log.info("[%s] connecting", self.name)
             try:
                 proc = subprocess.Popen(
                     build_ffmpeg_cmd(self.url, self.w, self.h),
@@ -82,17 +87,17 @@ class CameraStream:
                     bufsize=frame_bytes * 2,
                 )
             except FileNotFoundError:
-                print("ERROR: ffmpeg not found — sudo apt install ffmpeg")
+                _log.error("ffmpeg not found — install ffmpeg (e.g. apt install ffmpeg)")
                 sys.exit(1)
 
-            print(f"[{self.name}] Stream opened ✓")
+            _log.info("[%s] stream opened", self.name)
             while self.running:
                 raw = proc.stdout.read(frame_bytes)
                 if len(raw) != frame_bytes:
                     err = proc.stderr.read().decode(errors="replace")
-                    print(f"[{self.name}] Stream lost (got {len(raw)}/{frame_bytes} bytes)")
+                    _log.warning("[%s] stream lost (got %s/%s bytes)", self.name, len(raw), frame_bytes)
                     if err.strip():
-                        print(f"[{self.name}] ffmpeg says:\n{err[:800]}")
+                        _log.warning("[%s] ffmpeg stderr: %s", self.name, err[:800])
                     break
                 frame = np.frombuffer(raw, dtype=np.uint8).reshape((self.h, self.w, 3))
                 with self.lock:
@@ -134,7 +139,7 @@ def overlay_hud(frame, label, fps):
 
 
 def main():
-    print("CCTV Viewer (H.264) — Q or ESC to quit\n")
+    _log.info("CCTV Viewer (H.264) — Q or ESC to quit")
 
     streams = {name: CameraStream(name, url, TILE_W, TILE_H)
                for name, url in CAMERAS.items()}

@@ -1,23 +1,51 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
 import { dispatchViolationWebhooks } from '../services/webhookDispatcher.js'
-import { broadcastViolationCreated } from '../realtime/ws.js'
+import { broadcastViolationCreated, broadcastViolationUpdated } from '../realtime/ws.js'
 import type { ViolationDto } from '../../../shared/dto.js'
 
 export const createViolation = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { camera_id, zone_id, missing_ppe, snapshot_url, confidence, detected_at } = req.body
+    const {
+      camera_id,
+      zone_id,
+      missing_ppe,
+      snapshot_url,
+      confidence,
+      detected_at,
+      event_id,
+    } = req.body
 
     if (!missing_ppe || !Array.isArray(missing_ppe) || missing_ppe.length === 0) {
       res.status(400).json({ error: 'missing_ppe must be a non-empty array' })
       return
     }
+    if (typeof snapshot_url !== 'string' || snapshot_url.trim().length === 0) {
+      res.status(400).json({ error: 'snapshot_url is required' })
+      return
+    }
 
+    const eventIdValue = typeof event_id === 'string' && event_id.trim().length > 0 ? event_id : null
+
+    // Idempotent on (event_id) — if a duplicate POST sneaks past the ingestion
+    // dedupe cache, the partial unique index turns it into a no-op and we
+    // return the original row. snapshot_url stays NOT NULL across the upsert.
     const { rows } = await pool.query<ViolationDto>(
-      `INSERT INTO violation (camera_id, zone_id, missing_ppe, snapshot_url, confidence, detected_at)
-       VALUES ($1, $2, $3, $4, $5, COALESCE($6, NOW()))
+      `INSERT INTO violation (camera_id, zone_id, missing_ppe, snapshot_url, confidence, detected_at, event_id)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6, NOW()), $7)
+       ON CONFLICT (event_id) WHERE event_id IS NOT NULL
+       DO UPDATE SET
+         snapshot_url = COALESCE(EXCLUDED.snapshot_url, violation.snapshot_url)
        RETURNING *`,
-      [camera_id ?? null, zone_id ?? null, missing_ppe, snapshot_url ?? null, confidence ?? null, detected_at ?? null]
+      [
+        camera_id ?? null,
+        zone_id ?? null,
+        missing_ppe,
+        snapshot_url,
+        confidence ?? null,
+        detected_at ?? null,
+        eventIdValue,
+      ],
     )
 
     void dispatchViolationWebhooks({
@@ -47,6 +75,57 @@ export const createViolation = async (req: Request, res: Response): Promise<void
       res.status(404).json({ error: 'Camera not found' })
       return
     }
+    res.status(500).json({ error: err.message })
+  }
+}
+
+export const updateViolationMedia = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const eventIdParam = req.params.event_id
+    const eventId = typeof eventIdParam === 'string' ? eventIdParam : ''
+    if (eventId.trim().length === 0) {
+      res.status(400).json({ error: 'event_id is required' })
+      return
+    }
+
+    const { video_url, thumbnail_url, snapshot_url } = req.body ?? {}
+    if (
+      typeof video_url === 'undefined' &&
+      typeof thumbnail_url === 'undefined' &&
+      typeof snapshot_url === 'undefined'
+    ) {
+      res.status(400).json({ error: 'no media fields supplied' })
+      return
+    }
+
+    const { rows } = await pool.query<ViolationDto>(
+      `UPDATE violation
+         SET video_url     = COALESCE($1, video_url),
+             thumbnail_url = COALESCE($2, thumbnail_url),
+             snapshot_url  = COALESCE($3, snapshot_url)
+       WHERE event_id = $4
+       RETURNING *`,
+      [video_url ?? null, thumbnail_url ?? null, snapshot_url ?? null, eventId],
+    )
+
+    if (!rows.length) {
+      res.status(404).json({ error: 'No violation matches this event_id' })
+      return
+    }
+
+    const { rows: viewRows } = await pool.query<ViolationDto>(
+      `SELECT v.*, c.name AS camera_name, z.name AS zone_name
+       FROM violation v
+       LEFT JOIN camera c ON c.id = v.camera_id
+       LEFT JOIN zone z ON z.id = v.zone_id
+       WHERE v.id = $1`,
+      [rows[0].id],
+    )
+    const broadcastRow = viewRows[0] ?? rows[0]
+    broadcastViolationUpdated(broadcastRow)
+
+    res.json(broadcastRow)
+  } catch (err: any) {
     res.status(500).json({ error: err.message })
   }
 }

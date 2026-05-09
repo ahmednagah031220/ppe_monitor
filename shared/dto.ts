@@ -20,6 +20,7 @@ export type CameraDto = {
   name: string;
   rtsp_url: string | null;
   inference_fps: number;
+  detection_confidence: number | null;
   status: CameraStatus;
   created_at?: string;
 };
@@ -51,27 +52,14 @@ export type ViolationDto = {
   confidence: number | null;
   detected_at: string;
   resolved_at: string | null;
-  snapshot_url: string | null;
+  snapshot_url: string;
+  video_url: string | null;
+  thumbnail_url: string | null;
+  event_id?: string | null;
   snapshot_locked?: boolean;
 };
 
 export type LoginResponseDto = {
   token: string;
   user: ManagedUserDto;
-};
-
-export type AuthMeResponseDto = {
-  user: ManagedUserDto;
-};
-
-export type ViolationAnalyticsDto = {
-  days: number;
-  by_day: Array<{ date: string; day: string; violations: number }>;
-  by_ppe: Array<{ type: string; count: number }>;
-  summary: {
-    total: number;
-    resolved: number;
-    unresolved: number;
-    compliance_rate: number;
-  };
 };

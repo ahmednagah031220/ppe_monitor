@@ -9,6 +9,7 @@ import {
   validateCreateViolation,
   validateReviewViolation,
   validateSnapshotLock,
+  validateUpdateViolationMedia,
 } from '../middleware/validate.js'
 import {
   bulkReviewViolations,
@@ -18,6 +19,7 @@ import {
   getViolations,
   getViolationById,
   updateViolation,
+  updateViolationMedia,
   deleteViolation,
 } from '../controllers/violationController.js'
 
@@ -132,7 +134,13 @@ router.post('/', requireInternalApiSecret, validateCreateViolation, createViolat
  */
 router.get('/analytics', authenticate, getViolationAnalytics)
 router.get('/', authenticate, getViolations)
-router.patch('/', authenticate, authorize('admin'), validateBulkReviewViolations, bulkReviewViolations)
+router.patch(
+  '/',
+  authenticate,
+  authorize('admin', 'supervisor'),
+  validateBulkReviewViolations,
+  bulkReviewViolations,
+)
 
 /**
  * @swagger
@@ -193,8 +201,67 @@ router.get('/:id', authenticate, getViolationById)
  *       404:
  *         description: Violation not found
  */
-router.patch('/:id/review', authenticate, authorize('admin'), validateReviewViolation, updateViolation)
-router.patch('/:id/snapshot-lock', authenticate, authorize('admin'), validateSnapshotLock, setViolationSnapshotLock)
+/**
+ * @swagger
+ * /api/violations/by-event/{event_id}/media:
+ *   patch:
+ *     summary: Attach video / thumbnail / late snapshot URLs to an existing violation
+ *     description: |
+ *       Internal endpoint called by the ingestion worker once the deferred
+ *       MP4 evidence (and final thumbnail) have been encoded and uploaded.
+ *       The original POST creates the row at event start with the immediate
+ *       snapshot; this PATCH attaches the media without creating duplicates.
+ *     tags: [Violations]
+ *     security:
+ *       - internalApiSecret: []
+ *     parameters:
+ *       - in: path
+ *         name: event_id
+ *         schema:
+ *           type: string
+ *         required: true
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               video_url:
+ *                 type: string
+ *               thumbnail_url:
+ *                 type: string
+ *               snapshot_url:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Media attached successfully
+ *       400:
+ *         description: Bad request
+ *       404:
+ *         description: No violation matches event_id
+ */
+router.patch(
+  '/by-event/:event_id/media',
+  requireInternalApiSecret,
+  validateUpdateViolationMedia,
+  updateViolationMedia,
+)
+
+router.patch(
+  '/:id/review',
+  authenticate,
+  authorize('admin', 'supervisor'),
+  validateReviewViolation,
+  updateViolation,
+)
+router.patch(
+  '/:id/snapshot-lock',
+  authenticate,
+  authorize('admin'),
+  validateSnapshotLock,
+  setViolationSnapshotLock,
+)
 
 /**
  * @swagger

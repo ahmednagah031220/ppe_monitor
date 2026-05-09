@@ -66,10 +66,37 @@ node_modules/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+**/.venv/
+.venv/
+
+# Local credential files (never commit)
+*.pem
+
+# Local run / IDE artifact directories
+.run/
+
+# YOLO / Ultralytics weights (large binaries; set MODEL_CHECKPOINT locally)
+inference/*.pt
+
+# MP4 Samples (large binaries; set SAMPLE_VIDEOS locally)
+samples/
+*.mp4
+/inference/*.jpg
+
+# Inference runtime uploads / snapshots (never commit)
+inference/snapshots/
+
+# Local Python venv per package (optional)
+inference/.venv/
+ingestion/.venv/
 
 # ----------------------------
 # Specials
 # ----------------------------
-migrations/
+# Ignore only ad-hoc root migrations folder; tracked migrations live under backend/src/db/migrations/
+/migrations/
+
+# Legacy SQL scratch under backend/ (canonical migrations: backend/src/db/migrations/)
+backend/migrations/
 .cursor/
 .cursor-plugin/

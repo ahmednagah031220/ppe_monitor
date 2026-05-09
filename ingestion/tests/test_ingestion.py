@@ -37,38 +37,42 @@ def test_camera_defaults():
     assert cam.status == "active"
 
 
-# ── InferenceWorker._report_violation (mocked) ────────────────────────────────
+# ── InferenceWorker._report_finalized_events PATCH (mocked) ──────────────────
 @pytest.mark.asyncio
-async def test_report_violation_posts_correct_payload():
+async def test_report_finalized_events_patches_media_url():
+    """Finalized events PATCH /violations/by-event/<id>/media; they do NOT POST."""
     from workers.inference_worker import InferenceWorker
 
-    worker = InferenceWorker()
-    posted_payload = {}
+    worker = InferenceWorker(concurrency=1)
+    patched_url: dict = {"value": None}
+    patched_payload: dict = {}
 
-    async def mock_post(url, json, headers):
-        posted_payload.update(json)
+    async def mock_patch(url, json, headers):
+        patched_url["value"] = url
+        patched_payload.update(json)
         resp = MagicMock()
-        resp.status_code = 201
+        resp.status_code = 200
         return resp
+
+    async def mock_post(url, json, headers):  # pragma: no cover - sanity guard
+        raise AssertionError("finalized events must not POST")
 
     mock_client = AsyncMock()
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_client.__aexit__  = AsyncMock(return_value=False)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.patch = mock_patch
     mock_client.post = mock_post
 
     with patch("workers.inference_worker.httpx.AsyncClient", return_value=mock_client):
-        await worker._report_violation(
-            camera_id="cam-101",
-            zone_id="zone-1",
-            timestamp="2026-04-22T20:00:00+00:00",
-            detections=[
-                {"violation": True, "missing_ppe": ["helmet"], "confidence": 0.91},
-                {"violation": False, "missing_ppe": [],         "confidence": 0.88},
-            ],
-            snapshot_url="https://example.com/snap.jpg",
+        await worker._report_finalized_events(
+            events=[{
+                "id": "evt-001",
+                "track_id": "trk_1",
+                "video_url": "https://example.com/clip.mp4",
+                "thumbnail_url": "https://example.com/thumb.jpg",
+            }],
         )
 
-    assert posted_payload["camera_id"]   == "cam-101"
-    assert "helmet" in posted_payload["missing_ppe"]
-    assert posted_payload["confidence"]  == 0.91
-    assert posted_payload["snapshot_url"] == "https://example.com/snap.jpg"
+    assert patched_url["value"].endswith("/violations/by-event/evt-001/media")
+    assert patched_payload["video_url"] == "https://example.com/clip.mp4"
+    assert patched_payload["thumbnail_url"] == "https://example.com/thumb.jpg"
