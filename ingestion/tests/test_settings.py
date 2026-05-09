@@ -1,0 +1,102 @@
+"""Settings validator behaviour.
+
+Builds Settings instances with explicit kwargs to exercise validation paths
+without reading the live .env file.
+"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+
+_BASE = {
+    "redis_host": "localhost",
+    "redis_port": 6379,
+    "redis_password": "",
+    "inference_url": "http://localhost:8000",
+    "backend_url": "http://localhost:3000/api",
+    "ppe_internal_api_secret": "test-secret",
+    "camera_poll_interval": 30,
+    "frame_queue_name": "frames",
+    "default_required_ppe": "helmet",
+    "redis_brpop_timeout_sec": 2,
+    "worker_error_sleep_sec": 1,
+    "inference_request_timeout_sec": 15,
+    "backend_report_timeout_sec": 5,
+    "backend_fetch_timeout_sec": 5,
+    "stream_graceful_shutdown_timeout_sec": 3,
+    "rtsp_reconnect_delay": 5,
+    "video_source": "rtsp",
+    "rtsp_url": "rtsp://example/stream",
+}
+
+
+def test_baseline_settings_valid():
+    from config.settings import Settings
+
+    settings = Settings(**_BASE, _env_file=None)
+    assert settings.video_source == "rtsp"
+
+
+def test_missing_internal_secret_raises():
+    from config.settings import Settings
+
+    bad = {**_BASE, "ppe_internal_api_secret": "   "}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "PPE_INTERNAL_API_SECRET" in str(exc.value)
+
+
+def test_invalid_video_source_raises():
+    from config.settings import Settings
+
+    bad = {**_BASE, "video_source": "magnet"}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "VIDEO_SOURCE" in str(exc.value)
+
+
+def test_file_source_requires_video_path():
+    from config.settings import Settings
+
+    bad = {**_BASE, "video_source": "file", "video_path": ""}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "VIDEO_PATH" in str(exc.value)
+
+
+def test_rtsp_source_requires_url():
+    from config.settings import Settings
+
+    bad = {**_BASE, "video_source": "rtsp", "rtsp_url": ""}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "RTSP_URL" in str(exc.value)
+
+
+def test_max_frame_queue_depth_must_be_positive():
+    from config.settings import Settings
+
+    bad = {**_BASE, "max_frame_queue_depth": 0}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "MAX_FRAME_QUEUE_DEPTH" in str(exc.value)
+
+
+def test_strict_live_mode_requires_rtsp():
+    from config.settings import Settings
+
+    bad = {**_BASE, "video_source": "file", "video_path": "/tmp/x.mp4", "strict_live_mode": True}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "STRICT_LIVE_MODE" in str(exc.value)
+
+
+def test_throttle_max_must_be_at_least_min():
+    from config.settings import Settings
+
+    bad = {**_BASE, "adaptive_throttle_min_fps": 8, "adaptive_throttle_max_fps": 4}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "ADAPTIVE_THROTTLE_MAX_FPS" in str(exc.value)

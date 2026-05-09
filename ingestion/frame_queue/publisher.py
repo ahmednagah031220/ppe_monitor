@@ -1,12 +1,5 @@
 """
-Frame queue — publishes encoded JPEG frames to Redis for the inference service.
-
-BullMQ (Node.js) uses a specific Redis key format.
-This publisher writes compatible jobs so BullMQ workers can consume them,
-AND the inference service (Python) can also consume directly via redis-py.
-
-Job payload stored in Redis hash:
-  bull:<queue>:<job_id>  →  { data: { camera_id, timestamp, required_ppe, frame_b64 } }
+Frame queue publisher compatible with BullMQ Redis keys.
 """
 
 import base64
@@ -17,6 +10,9 @@ import uuid
 import redis.asyncio as aioredis
 
 from config.settings import settings
+from logging_config import get_logger
+
+log = get_logger("ingestion.queue")
 
 
 class FrameQueue:
@@ -31,7 +27,7 @@ class FrameQueue:
             decode_responses=False,
         )
         await self._redis.ping()
-        print("[queue] Redis connected ✓")
+        log.info("redis connected host=%s port=%s", settings.redis_host, settings.redis_port)
 
     async def disconnect(self) -> None:
         if self._redis:
@@ -44,25 +40,22 @@ class FrameQueue:
         timestamp: str,
         required_ppe: list[str],
         zone_id: str | None = None,
+        detection_confidence: float | None = None,
     ) -> str:
-        """
-        Push a frame job onto the BullMQ-compatible Redis queue.
-
-        Returns the job ID.
-        """
-        job_id   = uuid.uuid4().hex
-        queue    = settings.frame_queue_name
+        job_id = uuid.uuid4().hex
+        queue = settings.frame_queue_name
         frame_b64 = base64.b64encode(jpeg_bytes).decode()
 
         job_data = {
             "id": job_id,
             "name": "detect",
             "data": {
-                "camera_id":    camera_id,
-                "zone_id":      zone_id,
-                "timestamp":    timestamp,
+                "camera_id": camera_id,
+                "zone_id": zone_id,
+                "timestamp": timestamp,
                 "required_ppe": required_ppe,
-                "frame_b64":    frame_b64,
+                "detection_confidence": detection_confidence,
+                "frame_b64": frame_b64,
             },
             "opts": {},
             "timestamp": int(time.time() * 1000),
@@ -73,14 +66,14 @@ class FrameQueue:
             "failedReason": None,
         }
 
-        # BullMQ key format
         job_key = f"bull:{queue}:{job_id}"
-
         pipe = self._redis.pipeline()
         pipe.hset(job_key, mapping={k: json.dumps(v) for k, v in job_data.items()})
         pipe.lpush(f"bull:{queue}:wait", job_id)
+        # Keep Redis bounded over long runs; these keys are transient telemetry.
+        pipe.ltrim(f"bull:{queue}:completed", 0, settings.max_completed_jobs - 1)
+        pipe.ltrim(f"bull:{queue}:failed", 0, settings.max_failed_jobs - 1)
         await pipe.execute()
-
         return job_id
 
     async def queue_length(self) -> int:
@@ -88,5 +81,4 @@ class FrameQueue:
         return await self._redis.llen(f"bull:{queue}:wait")
 
 
-# Singleton
 frame_queue = FrameQueue()

@@ -16,16 +16,21 @@ load_dotenv()
 
 from workers.stream_manager import StreamManager
 from workers.inference_worker import InferenceWorker
+from workers.heartbeat import HeartbeatWorker
 from config.settings import settings
+from utils.logger import get_logger
+
+logger = get_logger("ingestion")
 
 
 async def main() -> None:
-    print("=" * 55)
-    print("  PPE Ingestion Service")
-    print("=" * 55)
+    logger.info("=" * 55)
+    logger.info("  PPE Ingestion Service")
+    logger.info("=" * 55)
 
     manager = StreamManager()
     worker  = InferenceWorker(concurrency=settings.worker_concurrency)
+    heartbeat = HeartbeatWorker()
 
     loop = asyncio.get_running_loop()
 
@@ -33,7 +38,7 @@ async def main() -> None:
     stop_event = asyncio.Event()
 
     def _handle_signal():
-        print("\n[main] Shutdown signal received…")
+        logger.info("Shutdown signal received…")
         stop_event.set()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -42,15 +47,17 @@ async def main() -> None:
     try:
         await manager.start()
         await worker.start()
+        await heartbeat.start()
 
-        print("[main] Ingestion service running. Ctrl-C to stop.\n")
+        logger.info("Ingestion service running. Ctrl-C to stop.")
         await stop_event.wait()
 
     finally:
-        print("[main] Stopping services…")
+        logger.info("Stopping services…")
+        await heartbeat.stop()
         await worker.stop()
         await manager.stop()
-        print("[main] Clean shutdown complete.")
+        logger.info("Clean shutdown complete.")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,9 @@ import cv2
 import numpy as np
 
 from config.settings import settings
+from logging_config import get_logger
 
+log = get_logger("ingestion.rtsp")
 
 # Frame dimensions to decode at (matches inference service expectations)
 DECODE_W = 1280
@@ -62,15 +64,48 @@ class RTSPReader:
         self,
         camera_id: str,
         rtsp_url: str,
-        fps: int,
+        fps: int | None,
         on_frame: FrameCallback,
     ):
         self.camera_id = camera_id
         self.rtsp_url  = rtsp_url
-        self.fps       = max(1, min(fps, 5))
+        self.fps       = max(1, int(fps)) if fps else None
         self.on_frame  = on_frame
         self._running  = False
         self._task: asyncio.Task | None = None
+
+    def _detect_native_fps(self) -> int:
+        cmd = [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=avg_frame_rate",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            self.rtsp_url,
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                return 5
+            value = result.stdout.strip()
+            if not value:
+                return 5
+            if "/" in value:
+                n, d = value.split("/", 1)
+                num = float(n)
+                den = float(d)
+                if den <= 0:
+                    return 5
+                fps = int(round(num / den))
+            else:
+                fps = int(round(float(value)))
+            return max(1, fps)
+        except Exception:
+            return 5
 
     async def start(self) -> None:
         self._running = True
@@ -87,17 +122,18 @@ class RTSPReader:
 
     async def _run(self) -> None:
         frame_bytes  = DECODE_W * DECODE_H * 3
-        interval     = 1.0 / self.fps          # seconds between sampled frames
+        effective_fps = self.fps or self._detect_native_fps()
+        interval = 1.0 / max(1, effective_fps)  # seconds between sampled frames
 
         while self._running:
-            print(f"[stream:{self.camera_id}] Connecting to {self.rtsp_url}")
+            log.info("connecting camera_id=%s", self.camera_id)
             proc = await asyncio.create_subprocess_exec(
                 *_build_ffmpeg_cmd(self.rtsp_url),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
 
-            print(f"[stream:{self.camera_id}] Stream open ✓  ({self.fps} fps sampling)")
+            log.info("stream open camera_id=%s sampling_fps=%s", self.camera_id, effective_fps)
             last_sampled = 0.0
 
             try:
@@ -117,14 +153,14 @@ class RTSPReader:
                     try:
                         await self.on_frame(frame.copy(), ts)
                     except Exception as e:
-                        print(f"[stream:{self.camera_id}] on_frame error: {e}")
+                        log.warning("on_frame error camera_id=%s: %s", self.camera_id, e)
 
             except asyncio.IncompleteReadError:
-                print(f"[stream:{self.camera_id}] Stream ended, reconnecting…")
+                log.info("stream ended camera_id=%s, reconnecting", self.camera_id)
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                print(f"[stream:{self.camera_id}] Error: {e}, reconnecting…")
+                log.warning("stream error camera_id=%s: %s, reconnecting", self.camera_id, e)
             finally:
                 proc.terminate()
                 try:
@@ -135,7 +171,7 @@ class RTSPReader:
             if self._running:
                 await asyncio.sleep(settings.rtsp_reconnect_delay)
 
-        print(f"[stream:{self.camera_id}] Stopped.")
+        log.info("stopped camera_id=%s", self.camera_id)
 
 
 def encode_frame_jpeg(frame: np.ndarray, quality: int = 80) -> bytes:
