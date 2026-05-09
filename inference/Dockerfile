@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Download/cache model checkpoint at build time (optional)
+# Optional: bake a checkpoint at build time (set MODEL_CHECKPOINT in build args)
 # ARG MODEL_CHECKPOINT=yolov8n_ppe.pt
 # RUN python -c "from ultralytics import YOLO; YOLO('${MODEL_CHECKPOINT}')"
 
