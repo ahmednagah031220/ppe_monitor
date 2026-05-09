@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import './config/validateEnv.js'
 import express, { Request, Response } from 'express'
 import { createServer } from 'node:http'
 import cookieParser from 'cookie-parser'
@@ -9,7 +9,9 @@ import zoneRoutes from './routes/zone.js'
 import cameraRoutes from './routes/camera.js'
 import violationRoutes from './routes/violation.js'
 import webhookRoutes from './routes/webhook.js'
+import systemRoutes from './routes/system.js'
 import pool from './config/db.js'
+import { runMigrations } from './db/migrate.js'
 import swaggerUi from 'swagger-ui-express'
 import swaggerJsdoc from 'swagger-jsdoc'
 import { initializeRealtime } from './realtime/ws.js'
@@ -95,6 +97,7 @@ app.use('/api/zones', zoneRoutes)
 app.use('/api/cameras', cameraRoutes)
 app.use('/api/violations', violationRoutes)
 app.use('/api/webhooks', webhookRoutes)
+app.use('/api/system', systemRoutes)
 
 app.get('/', (_req: Request, res: Response) => {
   res.send('Hello World!')
@@ -107,6 +110,9 @@ async function bootstrap(): Promise<void> {
     const client = await pool.connect()
     client.release()
     console.log('Database connected successfully')
+
+    await runMigrations()
+    console.log('Database migrations up to date')
 
     initializeRealtime(server)
     startSnapshotRetentionJob()
