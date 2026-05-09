@@ -93,6 +93,7 @@ ingestion/.venv/
 # ----------------------------
 # Specials
 # ----------------------------
-migrations/
+# Ignore only ad-hoc root migrations folder; tracked migrations live under backend/src/db/migrations/
+/migrations/
 .cursor/
 .cursor-plugin/
