@@ -44,7 +44,3 @@ export function statusDim(s: string) {
   return 'var(--red-dim)'
 }
 
-export function statusLabel(s: string) {
-  const map: Record<string,string> = { compliant: 'Compliant', 'at-risk': 'At Risk', critical: 'Critical', online: 'Online', offline: 'Offline', degraded: 'Degraded' }
-  return map[s] ?? s
-}

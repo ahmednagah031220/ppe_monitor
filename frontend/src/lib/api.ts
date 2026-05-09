@@ -1,4 +1,5 @@
-const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+const API_BASE = RAW_API_BASE ? (RAW_API_BASE.endsWith('/api') ? RAW_API_BASE : `${RAW_API_BASE}/api`) : ''
 
 interface RequestOptions {
   method?: string
@@ -7,13 +8,15 @@ interface RequestOptions {
 }
 
 export async function apiRequest<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const url = `${BASE}/api${path}`
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  const url = `${API_BASE}${normalizedPath}`
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (opts.token) headers['Authorization'] = `Bearer ${opts.token}`
 
   const res = await fetch(url, {
     method: opts.method ?? 'GET',
     headers,
+    credentials: 'include',
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   })
 
@@ -30,4 +33,4 @@ export async function apiRequest<T = unknown>(path: string, opts: RequestOptions
   return res.json() as Promise<T>
 }
 
-export const hasApiUrl = () => Boolean(import.meta.env.VITE_API_BASE_URL)
+export const hasApiUrl = () => Boolean(API_BASE)
