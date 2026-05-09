@@ -7,23 +7,13 @@ import { useBreakpoint } from '../../lib/useBreakpoint'
 import { statusColor, statusDim } from '../../lib/utils'
 import type { ZoneDto } from '../../types'
 
-// Mock zones for demo mode
-const MOCK_ZONES: ZoneDto[] = [
-  { id: 'z1', name: 'Welding', description: 'High-temperature welding operations', required_ppe: ['helmet','vest','gloves','goggles'], is_active: true, created_at: new Date().toISOString() },
-  { id: 'z2', name: 'Assembly', description: 'Product assembly line', required_ppe: ['helmet','vest'], is_active: true, created_at: new Date().toISOString() },
-  { id: 'z3', name: 'Chemical', description: 'Chemical storage and handling', required_ppe: ['helmet','vest','gloves','goggles','boots'], is_active: true, created_at: new Date().toISOString() },
-  { id: 'z4', name: 'Loading', description: 'Warehouse loading dock', required_ppe: ['helmet','vest','boots'], is_active: true, created_at: new Date().toISOString() },
-  { id: 'z5', name: 'Packaging', description: 'Finished goods packaging', required_ppe: ['helmet','vest'], is_active: true, created_at: new Date().toISOString() },
-  { id: 'z6', name: 'Maintenance', description: 'Equipment maintenance bay', required_ppe: ['helmet','vest','gloves'], is_active: false, created_at: new Date().toISOString() },
-]
-
 export default function ZonesPage() {
   const { token, user } = useAuth()
   const { toast } = useToast()
-  const isAdmin = user?.role === 'admin' || !hasApiUrl()
+  const isAdmin = user?.role === 'admin'
   const bp = useBreakpoint()
   const isMobile = bp === 'mobile'
-  const [zones, setZones] = useState<ZoneDto[]>(MOCK_ZONES)
+  const [zones, setZones] = useState<ZoneDto[]>([])
   const [loading, setLoading] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -33,7 +23,7 @@ export default function ZonesPage() {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!hasApiUrl()) return
+    if (!hasApiUrl() || !token) return
     setLoading(true)
     apiRequest<ZoneDto[]>('/zones', { token })
       .then(setZones)
@@ -55,26 +45,20 @@ export default function ZonesPage() {
   }
 
   async function save() {
+    if (!hasApiUrl() || !token) {
+      toast.error('Configure VITE_API_BASE_URL and sign in to manage zones')
+      return
+    }
     if (!name.trim()) { toast.error('Zone name is required'); return }
     setSaving(true)
     const body = { name: name.trim(), description: description.trim() || null, required_ppe: requiredPpe, is_active: isActive }
     try {
-      if (hasApiUrl()) {
-        if (editingId) {
-          const updated = await apiRequest<ZoneDto>(`/zones/${editingId}`, { method: 'PUT', token, body })
-          setZones(z => z.map(x => x.id === editingId ? updated : x))
-        } else {
-          const created = await apiRequest<ZoneDto>('/zones', { method: 'POST', token, body })
-          setZones(z => [created, ...z])
-        }
+      if (editingId) {
+        const updated = await apiRequest<ZoneDto>(`/zones/${editingId}`, { method: 'PUT', token, body })
+        setZones(z => z.map(x => x.id === editingId ? updated : x))
       } else {
-        // Demo mode
-        if (editingId) {
-          setZones(z => z.map(x => x.id === editingId ? { ...x, ...body } : x))
-        } else {
-          const newZone: ZoneDto = { id: 'z' + Date.now(), ...body, required_ppe: requiredPpe, description: description || null, created_at: new Date().toISOString() }
-          setZones(z => [newZone, ...z])
-        }
+        const created = await apiRequest<ZoneDto>('/zones', { method: 'POST', token, body })
+        setZones(z => [created, ...z])
       }
       toast.success(editingId ? 'Zone updated' : 'Zone created')
       beginCreate()

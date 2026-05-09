@@ -1,34 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardHeader, Badge, Btn, Tag, EmptyState, StatusDot, Modal, TextInput, SelectInput, useToast } from '../../components/ui'
-import { getViolations, resolveViolation, onNewViolation, simulateIncomingViolation } from '../../lib/data'
 import { timeAgo, violationLabel, violationColor, violationDim, violationIcon, statusColor } from '../../lib/utils'
 import { apiRequest, hasApiUrl } from '../../lib/api'
 import { subscribeToViolationEvents } from '../../lib/realtime'
 import { useAuth } from '../../lib/auth'
 import { PPE_SLUGS, displayPpe, ppeColor, ppeIcon, isMissingPpe, type PPESlug } from '../../lib/ppeLabels'
-import type { Violation, ViolationDto, PaginatedResponse } from '../../types'
+import type { ViolationDto, PaginatedResponse } from '../../types'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 
 const PAGE_LIMIT = 10
-
-// Adapt mock Violation → ViolationDto shape for unified rendering
-function adaptMock(v: Violation): ViolationDto {
-  return {
-    id: v.id,
-    camera_id: v.camera_id,
-    camera_name: v.camera_name,
-    zone_id: null,
-    zone_name: v.zone,
-    missing_ppe: [v.violation_type.replace('_missing', '')],
-    snapshot_url: v.image_url || null,
-    snapshot_locked: false,
-    snapshot_expires_at: null,
-    confidence: v.confidence,
-    detected_at: v.timestamp,
-    resolved_at: v.resolved ? new Date(Date.now() - 60000).toISOString() : null,
-    resolved_by: null,
-  }
-}
 
 function escapeCsvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
@@ -37,7 +17,8 @@ function escapeCsvCell(value: string): string {
 export default function ViolationsPage() {
   const { token, user } = useAuth()
   const { toast } = useToast()
-  const isAdmin = user?.role === 'admin' || !hasApiUrl()
+  const isAdmin = user?.role === 'admin'
+  const canReview = isAdmin || user?.role === 'supervisor'
 
   // Data state
   const bp = useBreakpoint()
@@ -62,6 +43,11 @@ export default function ViolationsPage() {
 
   const refetchRef = useRef<() => void>(() => {})
   const selected = violations.find(v => v.id === selectedId) ?? null
+
+  function pickPosterUrl(v: Pick<ViolationDto, 'thumbnail_url' | 'snapshot_url'>): string | undefined {
+    return v.thumbnail_url || v.snapshot_url || undefined
+  }
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT))
 
   // Debounce search
@@ -76,37 +62,21 @@ export default function ViolationsPage() {
   const loadViolations = useCallback(async () => {
     setLoading(true)
     try {
-      if (hasApiUrl() && token) {
-        const params = new URLSearchParams({ page: String(page), limit: String(PAGE_LIMIT) })
-        if (debouncedSearch) params.set('q', debouncedSearch)
-        if (statusFilter !== 'all') params.set('resolved', statusFilter === 'resolved' ? 'true' : 'false')
-        for (const slug of typeFilters) params.append('missing_ppe', slug)
-        if (snapshotLockFilter !== 'all') params.set('snapshot_locked', snapshotLockFilter === 'locked' ? 'true' : 'false')
-        if (dateFilter) {
-          const from = new Date(dateFilter); from.setHours(0,0,0,0)
-          const to   = new Date(dateFilter); to.setHours(23,59,59,999)
-          params.set('from', from.toISOString()); params.set('to', to.toISOString())
-        }
-        const result = await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?${params}`, { token })
-        setViolations(result.data); setTotal(result.total)
-      } else {
-        // Mock data with client-side filtering & pagination
-        let all = getViolations().map(adaptMock)
-        if (debouncedSearch) {
-          const q = debouncedSearch.toLowerCase()
-          all = all.filter(v => (v.camera_name ?? '').toLowerCase().includes(q) || (v.zone_name ?? '').toLowerCase().includes(q))
-        }
-        if (statusFilter === 'open') all = all.filter(v => !v.resolved_at)
-        if (statusFilter === 'resolved') all = all.filter(v => !!v.resolved_at)
-        if (typeFilters.length) all = all.filter(v => typeFilters.some(t => v.missing_ppe.includes(t)))
-        if (dateFilter) {
-          const from = new Date(dateFilter); from.setHours(0,0,0,0)
-          const to   = new Date(dateFilter); to.setHours(23,59,59,999)
-          all = all.filter(v => { const d = new Date(v.detected_at); return d >= from && d <= to })
-        }
-        setTotal(all.length)
-        setViolations(all.slice((page - 1) * PAGE_LIMIT, page * PAGE_LIMIT))
+      if (!hasApiUrl() || !token) {
+        throw new Error('API is not configured')
       }
+      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_LIMIT) })
+      if (debouncedSearch) params.set('q', debouncedSearch)
+      if (statusFilter !== 'all') params.set('resolved', statusFilter === 'resolved' ? 'true' : 'false')
+      for (const slug of typeFilters) params.append('missing_ppe', slug)
+      if (snapshotLockFilter !== 'all') params.set('snapshot_locked', snapshotLockFilter === 'locked' ? 'true' : 'false')
+      if (dateFilter) {
+        const from = new Date(dateFilter); from.setHours(0,0,0,0)
+        const to   = new Date(dateFilter); to.setHours(23,59,59,999)
+        params.set('from', from.toISOString()); params.set('to', to.toISOString())
+      }
+      const result = await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?${params}`, { token })
+      setViolations(result.data); setTotal(result.total)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load violations')
     } finally { setLoading(false) }
@@ -115,30 +85,34 @@ export default function ViolationsPage() {
   useEffect(() => { refetchRef.current = loadViolations }, [loadViolations])
   useEffect(() => { void loadViolations() }, [loadViolations])
 
-  // Real-time: mock sim + WS
   useEffect(() => {
-    if (hasApiUrl()) {
-      return subscribeToViolationEvents((evt) => {
-        const d = evt.data
+    if (!hasApiUrl() || !token) return
+    return subscribeToViolationEvents((evt) => {
+      const d = evt.data as Partial<ViolationDto>
+      if (!d || typeof d.id !== 'string') return
+
+      if (evt.type === 'violation.created') {
         const cam = typeof d.camera_name === 'string' ? d.camera_name : 'Unknown camera'
-        const missing = Array.isArray(d.missing_ppe) ? (d.missing_ppe as string[]).map(displayPpe).join(', ') : ''
+        const missing = Array.isArray(d.missing_ppe)
+          ? (d.missing_ppe as string[]).map(displayPpe).join(', ')
+          : ''
         toast.info('New PPE violation', missing ? `${cam} · Missing: ${missing}` : cam)
         refetchRef.current()
-      }, token)
-    } else {
-      const unsub = onNewViolation(() => refetchRef.current())
-      const interval = setInterval(() => simulateIncomingViolation(), 15000 + Math.random() * 10000)
-      return () => { unsub(); clearInterval(interval) }
-    }
+      } else if (evt.type === 'violation.updated') {
+        // Merge media URLs in-place so the video player swaps in without
+        // re-paginating or losing the operator's place in the list.
+        setViolations((prev) =>
+          prev.map((v) => (v.id === d.id ? { ...v, ...(d as ViolationDto) } : v)),
+        )
+      }
+    }, token)
   }, [token])
 
   async function reviewSelected(status: 'confirmed' | 'dismissed') {
     if (!selected) return
     try {
       if (hasApiUrl() && token) {
-        await apiRequest('/violations', { method: 'PATCH', token, body: { ids: [selected.id], status } })
-      } else {
-        resolveViolation(selected.id)
+        await apiRequest(`/violations/${selected.id}/review`, { method: 'PATCH', token, body: { status } })
       }
       toast.success(status === 'confirmed' ? 'Violation confirmed and resolved.' : 'Violation dismissed.')
       setSelectedId(null)
@@ -152,7 +126,7 @@ export default function ViolationsPage() {
       if (hasApiUrl() && token) {
         await apiRequest<ViolationDto>(`/violations/${id}/snapshot-lock`, { method: 'PATCH', token, body: { snapshot_locked: !current } })
       }
-      setViolations(vs => vs.map(v => v.id === id ? { ...v, snapshot_locked: !current } : v))
+      await loadViolations()
       toast.success(!current ? 'Snapshot locked.' : 'Snapshot unlocked.')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
@@ -160,9 +134,10 @@ export default function ViolationsPage() {
   async function exportCSV() {
     setExporting(true)
     try {
-      const all = hasApiUrl() && token
-        ? (await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?page=1&limit=5000`, { token })).data
-        : getViolations().map(adaptMock)
+      if (!hasApiUrl() || !token) {
+        throw new Error('API is not configured')
+      }
+      const all = (await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?page=1&limit=5000`, { token })).data
       const header = ['id', 'detected_at', 'camera', 'zone', 'missing_ppe', 'confidence', 'resolved_at', 'snapshot_locked'].join(',')
       const rows = all.map(r => [
         escapeCsvCell(r.id),
@@ -302,7 +277,7 @@ export default function ViolationsPage() {
         <div className="data-table-wrap"><table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
-              {['Type', 'Camera', 'Zone', 'Confidence', 'Time', 'Status', 'Snapshot', ...(isAdmin ? ['Action'] : [])].map(h => (
+              {['Type', 'Camera', 'Zone', 'Confidence', 'Time', 'Status', 'Snapshot', ...(canReview ? ['Action'] : [])].map(h => (
                 <th key={h} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-3)', textAlign: 'left', padding: '11px 18px', borderBottom: '0.5px solid var(--border)', textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap' }}>{h}</th>
               ))}
             </tr>
@@ -359,7 +334,7 @@ export default function ViolationsPage() {
                       <span style={{ fontSize: 14 }}>{v.snapshot_locked ? '🔒' : '🔓'}</span>
                     )}
                   </td>
-                  {isAdmin && (
+                  {canReview && (
                     <td style={{ padding: '11px 18px' }}>
                       {!v.resolved_at && (
                         <Btn size="sm" variant="ghost" onClick={e => { e.stopPropagation(); setSelectedId(v.id) }}>Review</Btn>
@@ -405,8 +380,42 @@ export default function ViolationsPage() {
               background: 'linear-gradient(135deg, var(--red-dim), var(--bg-input))',
               display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative',
             }}>
-              {selected.snapshot_url ? (
-                <img src={selected.snapshot_url} alt="Violation snapshot" style={{ width: '100%', height: '100%', objectFit: 'cover' }}/>
+              {selected.video_url ? (
+                <video
+                  src={selected.video_url}
+                  controls
+                  preload="metadata"
+                  poster={pickPosterUrl(selected)}
+                  playsInline
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : selected.snapshot_url ? (
+                <>
+                  <img
+                    src={selected.snapshot_url}
+                    alt="Violation snapshot"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 10,
+                      left: 10,
+                      background: 'rgba(0,0,0,0.7)',
+                      borderRadius: 6,
+                      padding: '4px 10px',
+                      fontSize: 11,
+                      color: '#fff',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <StatusDot color="var(--blue)" pulse />
+                    Video processing…
+                  </div>
+                </>
               ) : (
                 <div style={{ textAlign: 'center', color: 'var(--text-3)' }}>
                   <div style={{ fontSize: 48, marginBottom: 8 }}>📷</div>
@@ -461,7 +470,7 @@ export default function ViolationsPage() {
             </div>
 
             {/* Actions */}
-            {isAdmin && !selected.resolved_at ? (
+            {canReview && !selected.resolved_at ? (
               <div style={{ display: 'flex', gap: 8, paddingTop: 8, borderTop: '0.5px solid var(--border)' }}>
                 <Btn variant="primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => reviewSelected('confirmed')}>
                   ✓ Confirm Violation
@@ -469,22 +478,26 @@ export default function ViolationsPage() {
                 <Btn variant="ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => reviewSelected('dismissed')}>
                   ✕ Dismiss
                 </Btn>
-                <Btn variant="ghost" onClick={() => toggleSnapshotLock(selected.id, selected.snapshot_locked)}>
-                  {selected.snapshot_locked ? '🔓 Unlock' : '🔒 Lock'}
-                </Btn>
+                {isAdmin && (
+                  <Btn variant="ghost" onClick={() => toggleSnapshotLock(selected.id, selected.snapshot_locked)}>
+                    {selected.snapshot_locked ? '🔓 Unlock' : '🔒 Lock'}
+                  </Btn>
+                )}
               </div>
-            ) : isAdmin && selected.resolved_at ? (
+            ) : canReview && selected.resolved_at ? (
               <div style={{ display: 'flex', gap: 8, paddingTop: 8, borderTop: '0.5px solid var(--border)' }}>
                 <div style={{ flex: 1, padding: '10px', background: 'var(--green-dim)', borderRadius: 'var(--r-sm)', textAlign: 'center', fontSize: 13, color: 'var(--green)', fontWeight: 600 }}>
                   ✓ Resolved
                 </div>
-                <Btn variant="ghost" onClick={() => toggleSnapshotLock(selected.id, selected.snapshot_locked)}>
-                  {selected.snapshot_locked ? '🔓 Unlock' : '🔒 Lock'}
-                </Btn>
+                {isAdmin && (
+                  <Btn variant="ghost" onClick={() => toggleSnapshotLock(selected.id, selected.snapshot_locked)}>
+                    {selected.snapshot_locked ? '🔓 Unlock' : '🔒 Lock'}
+                  </Btn>
+                )}
               </div>
             ) : (
               <div style={{ padding: '10px 12px', background: 'var(--bg-input)', borderRadius: 'var(--r-sm)', fontSize: 12, color: 'var(--text-3)' }}>
-                Only administrators can confirm or dismiss violations.
+                Only administrators or supervisors can confirm or dismiss violations.
               </div>
             )}
           </div>

@@ -5,6 +5,7 @@ import { Card, CardHeader, Badge, Btn, ProgressBar, Tag } from '../../../compone
 import { workers } from '../../../lib/data'
 import { statusColor } from '../../../lib/utils'
 import { PPE_SLUGS, displayPpe, ppeColor, ppeIcon } from '../../../lib/ppeLabels'
+import { useBreakpoint } from '../../../lib/useBreakpoint'
 
 const complianceTrend = [
   { day: 'Mon', rate: 95 }, { day: 'Tue', rate: 88 }, { day: 'Wed', rate: 92 },

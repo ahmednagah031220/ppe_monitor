@@ -1,16 +1,10 @@
-import React, { useState, useEffect } from 'react'
-import {
-  AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, PieChart, Pie, Cell, RadarChart, Radar, PolarGrid, PolarAngleAxis, Legend,
-} from 'recharts'
-import { Card, CardHeader, MetricCard, ProgressBar, Badge, Btn, SelectInput, useToast } from '../../components/ui'
-import { analyticsTrend, zoneStats, workers } from '../../lib/data'
-import { statusColor, statusDim, violationColor, violationDim } from '../../lib/utils'
+import React, { useEffect, useState } from 'react'
+import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Card, CardHeader, EmptyState, MetricCard, ProgressBar, SelectInput, useToast } from '../../components/ui'
 import { apiRequest, hasApiUrl } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { displayPpe, PPE_SLUGS, ppeColor, ppeIcon } from '../../lib/ppeLabels'
+import { displayPpe, ppeColor, ppeIcon } from '../../lib/ppeLabels'
 import type { ViolationAnalytics } from '../../types'
-import { Link } from 'react-router-dom'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 
 function TipBox({ active, payload, label }: any) {
@@ -33,43 +27,43 @@ export default function AnalyticsPage() {
   const { toast } = useToast()
   const bp = useBreakpoint()
   const isMobile = bp === 'mobile'
-  const isTablet = bp === 'tablet'
   const [analytics, setAnalytics] = useState<ViolationAnalytics | null>(null)
   const [days, setDays] = useState('30')
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!hasApiUrl() || !token) return
+    if (!hasApiUrl() || !token) {
+      setLoadError('API is not configured')
+      return
+    }
     setLoading(true)
     apiRequest<ViolationAnalytics>(`/violations/analytics?days=${days}`, { token })
-      .then(setAnalytics)
-      .catch(err => toast.error(err instanceof Error ? err.message : 'Failed to load analytics'))
+      .then((result) => {
+        setAnalytics(result)
+        setLoadError(null)
+      })
+      .catch(err => {
+        const message = err instanceof Error ? err.message : 'Failed to load analytics'
+        setLoadError(message)
+        toast.error(message)
+      })
       .finally(() => setLoading(false))
   }, [token, days])
 
-  // Use real API data or fall back to enriched mock data
-  const byDay    = analytics?.by_day ?? analyticsTrend.map(d => ({ day: d.day, violations: d.violations }))
-  const compRate = analytics?.summary.compliance_rate ?? Math.round(analyticsTrend.reduce((a, d) => a + d.compliance, 0) / analyticsTrend.length)
-  const total    = analytics?.summary.total ?? analyticsTrend.reduce((a, d) => a + d.violations, 0)
-  const resolved = analytics?.summary.resolved ?? Math.round(total * (compRate / 100))
-
-  const byPpe = analytics?.by_ppe ?? PPE_SLUGS.map((s, i) => ({
-    ppe: s, violations: [42, 31, 27, 18, 12][i] ?? 10,
-  }))
+  const byDay = analytics?.by_day ?? []
+  const compRate = analytics?.summary.compliance_rate ?? 0
+  const total = analytics?.summary.total ?? 0
+  const resolved = analytics?.summary.resolved ?? 0
+  const byPpe = analytics?.by_ppe ?? []
 
   const pieData = [
     { name: 'Resolved', value: resolved, color: 'var(--green)' },
     { name: 'Open', value: Math.max(0, total - resolved), color: 'var(--red)' },
   ]
 
-  const radarData = zoneStats.map(z => ({ zone: z.zone, compliance: z.compliance, violations: z.violations }))
-
-  const topWorkers = [...workers].sort((a, b) => b.complianceScore - a.complianceScore).slice(0, 6)
-  const bottomWorkers = [...workers].sort((a, b) => a.complianceScore - b.complianceScore).slice(0, 6)
-
   return (
     <div style={{ padding: isMobile ? '16px' : '24px 28px', display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>Analytics</div>
@@ -83,7 +77,6 @@ export default function AnalyticsPage() {
         />
       </div>
 
-      {/* KPI row */}
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2,1fr)' : 'repeat(4, 1fr)', gap: isMobile ? 10 : 14 }}>
         <MetricCard label="Total Violations" value={String(total)} accent={total > 50 ? 'var(--red)' : 'var(--amber)'}
           delta={`${days}-day window`} deltaDir="neutral"
@@ -106,8 +99,13 @@ export default function AnalyticsPage() {
         />
       </div>
 
-      {/* Main charts row */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile || isTablet ? '1fr' : '2fr 1fr', gap: 14 }}>
+      {loadError && (
+        <Card>
+          <EmptyState icon="⚠️" title="Unable to load analytics" sub={loadError} />
+        </Card>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '2fr 1fr', gap: 14 }}>
         <Card>
           <CardHeader title="Violations Over Time" subtitle={`Daily counts — last ${days} days`} />
           <div style={{ padding: '10px 14px 14px' }}>
@@ -152,19 +150,18 @@ export default function AnalyticsPage() {
         </Card>
       </div>
 
-      {/* PPE violations by type */}
       <Card>
         <CardHeader title="Violations by PPE Type" subtitle="Which equipment is most frequently missing" />
         <div style={{ padding: '14px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {byPpe.sort((a, b) => b.violations - a.violations).map(item => {
-            const c = ppeColor(item.ppe)
-            const pct = byPpe.length > 0 ? Math.round((item.violations / (byPpe.reduce((a, x) => a + x.violations, 0) || 1)) * 100) : 0
+          {byPpe.sort((a, b) => b.count - a.count).map(item => {
+            const c = ppeColor(item.type)
+            const pct = byPpe.length > 0 ? Math.round((item.count / (byPpe.reduce((a, x) => a + x.count, 0) || 1)) * 100) : 0
             return (
-              <div key={item.ppe} style={{ display: 'grid', gridTemplateColumns: isMobile ? '28px 1fr 40px' : '40px 140px 1fr 60px 50px', alignItems: 'center', gap: isMobile ? 8 : 12 }}>
-                <span style={{ fontSize: 20, textAlign: 'center' }}>{ppeIcon(item.ppe)}</span>
-                <span style={{ fontSize: 13, fontWeight: 500 }}>{displayPpe(item.ppe)}</span>
+              <div key={item.type} style={{ display: 'grid', gridTemplateColumns: isMobile ? '28px 1fr 40px' : '40px 140px 1fr 60px 50px', alignItems: 'center', gap: isMobile ? 8 : 12 }}>
+                <span style={{ fontSize: 20, textAlign: 'center' }}>{ppeIcon(item.type)}</span>
+                <span style={{ fontSize: 13, fontWeight: 500 }}>{displayPpe(item.type)}</span>
                 <ProgressBar pct={pct} color={c.color} />
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', textAlign: 'right' }}>{item.violations}</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', textAlign: 'right' }}>{item.count}</span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-3)', textAlign: 'right' }}>{pct}%</span>
               </div>
             )
@@ -172,82 +169,6 @@ export default function AnalyticsPage() {
         </div>
       </Card>
 
-      {/* Zone Detail (left) + Zone Radar (right) */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 14 }}>
-        <Card>
-          <CardHeader title="Zone Detail" subtitle="Compliance and risk per zone" />
-          <div style={{ padding: '8px 0' }}>
-            {zoneStats.map(z => {
-              const sc = statusColor(z.status as any); const sd = statusDim(z.status as any)
-              return (
-                <div key={z.zone} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 22px', borderBottom: '0.5px solid var(--border)' }}
-                  onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)'}
-                  onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'transparent'}
-                >
-                  <div style={{ width: 36, height: 36, borderRadius: 8, background: sd, border: `0.5px solid ${sc}33`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>📍</div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
-                      <span style={{ fontSize: 13, fontWeight: 600 }}>{z.zone}</span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 700, color: sc }}>{z.compliance}%</span>
-                    </div>
-                    <ProgressBar pct={z.compliance} color={sc} />
-                    <div style={{ display: 'flex', gap: 12, marginTop: 4, fontSize: 11, color: 'var(--text-3)' }}>
-                      <span>👷 {z.workers} workers</span>
-                      <span>⚠ {z.violations} violations</span>
-                      <Badge color={sc} dimColor={sd} size="sm">{z.status}</Badge>
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </Card>
-
-        <Card>
-          <CardHeader title="Zone Compliance Radar" subtitle="Multi-dimensional zone view" />
-          <div style={{ padding: '10px 14px 14px' }}>
-            <ResponsiveContainer width="100%" height={260}>
-              <RadarChart data={radarData}>
-                <PolarGrid stroke="rgba(255,255,255,0.06)" />
-                <PolarAngleAxis dataKey="zone" tick={{ fill: 'var(--text-2)', fontSize: 11 }} />
-                <Radar name="Compliance %" dataKey="compliance" stroke="var(--green)" fill="var(--green)" fillOpacity={0.15} strokeWidth={2} />
-                <Radar name="Violations" dataKey="violations" stroke="var(--red)" fill="var(--red)" fillOpacity={0.1} strokeWidth={1.5} />
-                <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
-                <Tooltip content={<TipBox />} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-      </div>
-
-      {/* Worker leaderboards */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 14 }}>
-        {[
-          { title: 'Top Performers', workers: topWorkers, accent: 'var(--green)', dim: 'var(--green-dim)', icon: '🏆' },
-          { title: 'Needs Attention', workers: bottomWorkers, accent: 'var(--red)', dim: 'var(--red-dim)', icon: '⚠️' },
-        ].map(section => (
-          <Card key={section.title}>
-            <CardHeader title={section.title} subtitle={`${section.workers.length} workers`} />
-            <div style={{ padding: '6px 0' }}>
-              {section.workers.map((w, i) => (
-                <Link to={`/workers/${w.id}`} key={w.id}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 22px', borderBottom: i < section.workers.length - 1 ? '0.5px solid var(--border)' : 'none', cursor: 'pointer' }}
-                    onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'var(--bg-hover)'}
-                    onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'transparent'}
-                  >
-                    <div style={{ width: 30, height: 30, borderRadius: '50%', background: section.dim, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>{w.avatar}</div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{w.name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{w.role} · {w.department}</div>
-                    </div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 14, color: section.accent }}>{w.complianceScore}%</div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </Card>
-        ))}
-      </div>
     </div>
   )
 }

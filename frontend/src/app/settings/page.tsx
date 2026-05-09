@@ -6,26 +6,6 @@ import { PPE_SLUGS, displayPpe, ppeIcon, ppeColor, type PPESlug } from '../../li
 import { useBreakpoint } from '../../lib/useBreakpoint'
 import type { ZoneDto, CameraDto, ManagedUserDto, AlertWebhookDto } from '../../types'
 
-const MOCK_ZONES: ZoneDto[] = [
-  { id: 'z1', name: 'Welding', description: 'High-temp ops', required_ppe: ['helmet','vest','gloves','goggles'], is_active: true, created_at: '' },
-  { id: 'z2', name: 'Assembly', description: 'Assembly line', required_ppe: ['helmet','vest'], is_active: true, created_at: '' },
-  { id: 'z3', name: 'Chemical', description: 'Chemical storage', required_ppe: ['helmet','vest','gloves','goggles','boots'], is_active: true, created_at: '' },
-]
-const MOCK_CAMERAS: CameraDto[] = [
-  { id: 'cam_1', zone_id: 'z1', zone_name: 'Welding', name: 'Welding Bay A', rtsp_url: 'rtsp://192.168.1.11:554/stream', inference_fps: 1, status: 'active', created_at: '' },
-  { id: 'cam_2', zone_id: 'z2', zone_name: 'Assembly', name: 'Assembly Line B', rtsp_url: 'rtsp://192.168.1.12:554/stream', inference_fps: 2, status: 'active', created_at: '' },
-  { id: 'cam_3', zone_id: 'z3', zone_name: 'Chemical', name: 'Chemical Storage', rtsp_url: null, inference_fps: 1, status: 'inactive', created_at: '' },
-]
-const MOCK_USERS: ManagedUserDto[] = [
-  { id: 'u1', full_name: 'Safety Admin', email: 'admin@facility.com', role: 'admin', is_active: true, force_password_change: false, created_at: new Date(Date.now()-30*86400000).toISOString() },
-  { id: 'u2', full_name: 'Ahmed Hassan', email: 'ahmed@facility.com', role: 'supervisor', is_active: true, force_password_change: false, created_at: new Date(Date.now()-10*86400000).toISOString() },
-  { id: 'u3', full_name: 'Sara Mohamed', email: 'sara@facility.com', role: 'supervisor', is_active: false, force_password_change: true, created_at: new Date(Date.now()-5*86400000).toISOString() },
-]
-const MOCK_WEBHOOKS: AlertWebhookDto[] = [
-  { id: 'wh1', name: 'Slack Alerts', url: 'https://hooks.slack.com/services/xxx', secret: 'mysecret', is_active: true, created_at: '' },
-  { id: 'wh2', name: 'PagerDuty', url: 'https://events.pagerduty.com/v2/xxx', secret: null, is_active: false, created_at: '' },
-]
-
 type TabKey = 'ppe' | 'cameras' | 'users' | 'zones' | 'notifications'
 
 export default function SettingsPage() {
@@ -33,24 +13,30 @@ export default function SettingsPage() {
   const { toast } = useToast()
   const bp = useBreakpoint()
   const isMobile = bp === 'mobile'
-  const isAdmin = user?.role === 'admin' || !hasApiUrl()
+  const isAdmin = user?.role === 'admin'
   const [activeTab, setActiveTab] = useState<TabKey>('ppe')
 
-  const [zones, setZones] = useState<ZoneDto[]>(MOCK_ZONES)
+  const [zones, setZones] = useState<ZoneDto[]>([])
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null)
   const [zoneName, setZoneName] = useState('')
   const [zoneDesc, setZoneDesc] = useState('')
   const [zonePpe, setZonePpe] = useState<PPESlug[]>([])
   const [zoneActive, setZoneActive] = useState(true)
 
-  const [cameras, setCameras] = useState<CameraDto[]>(MOCK_CAMERAS)
+  const [cameras, setCameras] = useState<CameraDto[]>([])
   const [editingCamId, setEditingCamId] = useState<string | null>(null)
   const [camName, setCamName] = useState('')
   const [camRtsp, setCamRtsp] = useState('')
   const [camZone, setCamZone] = useState('')
   const [camFps, setCamFps] = useState('1')
+  const [camThreshold, setCamThreshold] = useState('')
 
-  const [users, setUsers] = useState<ManagedUserDto[]>(MOCK_USERS)
+  const [globalConfidence, setGlobalConfidence] = useState<number>(0.35)
+  const [globalConfidenceInput, setGlobalConfidenceInput] = useState<string>('0.35')
+  const [globalConfidenceUpdatedAt, setGlobalConfidenceUpdatedAt] = useState<string | null>(null)
+  const [savingGlobalConfidence, setSavingGlobalConfidence] = useState(false)
+
+  const [users, setUsers] = useState<ManagedUserDto[]>([])
   const [inviteName, setInviteName] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<'supervisor' | 'admin'>('supervisor')
@@ -59,7 +45,7 @@ export default function SettingsPage() {
   const [ppeZoneId, setPpeZoneId] = useState('')
   const [ppeRules, setPpeRules] = useState<PPESlug[]>([])
 
-  const [webhooks, setWebhooks] = useState<AlertWebhookDto[]>(MOCK_WEBHOOKS)
+  const [webhooks, setWebhooks] = useState<AlertWebhookDto[]>([])
   const [editingWhId, setEditingWhId] = useState<string | null>(null)
   const [whName, setWhName] = useState('')
   const [whUrl, setWhUrl] = useState('')
@@ -70,7 +56,52 @@ export default function SettingsPage() {
     apiRequest<ZoneDto[]>('/zones', { token }).then(setZones).catch(() => {})
     apiRequest<CameraDto[]>('/cameras', { token }).then(setCameras).catch(() => {})
     apiRequest<ManagedUserDto[]>('/users', { token }).then(setUsers).catch(() => {})
+    apiRequest<AlertWebhookDto[]>('/webhooks', { token }).then(setWebhooks).catch(() => {})
+    apiRequest<{ value: number; updated_at: string | null; updated_by: string | null }>(
+      '/system/settings/confidence-min',
+      { token },
+    )
+      .then((res) => {
+        const value = Number(res?.value)
+        if (Number.isFinite(value)) {
+          setGlobalConfidence(value)
+          setGlobalConfidenceInput(value.toFixed(2))
+          setGlobalConfidenceUpdatedAt(res?.updated_at ?? null)
+        }
+      })
+      .catch(() => {})
   }, [token])
+
+  async function saveGlobalConfidence() {
+    const parsed = Number(globalConfidenceInput)
+    if (!Number.isFinite(parsed) || parsed < 0.05 || parsed > 1.0) {
+      toast.error('Detection threshold must be between 0.05 and 1.0')
+      return
+    }
+    setSavingGlobalConfidence(true)
+    try {
+      if (hasApiUrl() && token) {
+        const res = await apiRequest<{ value: number; updated_at: string | null }>(
+          '/system/settings/confidence-min',
+          { method: 'PATCH', token, body: { value: parsed } },
+        )
+        const value = Number(res?.value)
+        if (Number.isFinite(value)) {
+          setGlobalConfidence(value)
+          setGlobalConfidenceInput(value.toFixed(2))
+          setGlobalConfidenceUpdatedAt(res?.updated_at ?? null)
+        }
+      } else {
+        setGlobalConfidence(parsed)
+        setGlobalConfidenceInput(parsed.toFixed(2))
+      }
+      toast.success('Detection threshold updated')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update threshold')
+    } finally {
+      setSavingGlobalConfidence(false)
+    }
+  }
 
   const selectedZone = zones.find(z => z.id === ppeZoneId)
   useEffect(() => {
@@ -111,11 +142,31 @@ export default function SettingsPage() {
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
 
-  function beginCreateCam() { setEditingCamId(null); setCamName(''); setCamRtsp(''); setCamZone(''); setCamFps('1') }
-  function beginEditCam(c: CameraDto) { setEditingCamId(c.id); setCamName(c.name); setCamRtsp(c.rtsp_url ?? ''); setCamZone(c.zone_id ?? ''); setCamFps(String(c.inference_fps)) }
+  function beginCreateCam() {
+    setEditingCamId(null); setCamName(''); setCamRtsp(''); setCamZone(''); setCamFps('1'); setCamThreshold('')
+  }
+  function beginEditCam(c: CameraDto) {
+    setEditingCamId(c.id); setCamName(c.name); setCamRtsp(c.rtsp_url ?? ''); setCamZone(c.zone_id ?? ''); setCamFps(String(c.inference_fps)); setCamThreshold(c.detection_confidence != null ? c.detection_confidence.toString() : '')
+  }
   async function saveCam() {
     if (!camName.trim()) { toast.error('Camera name required'); return }
-    const body = { name: camName.trim(), rtsp_url: camRtsp || null, zone_id: camZone || null, inference_fps: parseInt(camFps) || 1 }
+    const trimmedThreshold = camThreshold.trim()
+    let detectionConfidence: number | null = null
+    if (trimmedThreshold !== '') {
+      const parsed = Number(trimmedThreshold)
+      if (!Number.isFinite(parsed) || parsed < 0.05 || parsed > 1.0) {
+        toast.error('Confidence threshold must be between 0.05 and 1.0')
+        return
+      }
+      detectionConfidence = parsed
+    }
+    const body = {
+      name: camName.trim(),
+      rtsp_url: camRtsp || null,
+      zone_id: camZone || null,
+      inference_fps: parseInt(camFps) || 1,
+      detection_confidence: detectionConfidence,
+    }
     try {
       if (hasApiUrl() && token) {
         if (editingCamId) { const u = await apiRequest<CameraDto>(`/cameras/${editingCamId}`, { method: 'PUT', token, body }); setCameras(cs => cs.map(c => c.id === editingCamId ? u : c)) }
@@ -158,24 +209,24 @@ export default function SettingsPage() {
   }
 
   function beginCreateWh() { setEditingWhId(null); setWhName(''); setWhUrl(''); setWhSecret('') }
-  function beginEditWh(w: AlertWebhookDto) { setEditingWhId(w.id); setWhName(w.name); setWhUrl(w.url); setWhSecret(w.secret ?? '') }
+  function beginEditWh(w: AlertWebhookDto) { setEditingWhId(w.id); setWhName(w.name); setWhUrl(w.url); setWhSecret('') }
   async function saveWh() {
     if (!whName.trim() || !whUrl.trim()) { toast.error('Name and URL required'); return }
     const body = { name: whName.trim(), url: whUrl.trim(), secret: whSecret.trim() || null, is_active: true }
     try {
       if (hasApiUrl() && token) {
-        if (editingWhId) { const u = await apiRequest<AlertWebhookDto>(`/webhooks/${editingWhId}`, { method: 'PUT', token, body }); setWebhooks(ws => ws.map(w => w.id === editingWhId ? u : w)) }
+        if (editingWhId) { const u = await apiRequest<AlertWebhookDto>(`/webhooks/${editingWhId}`, { method: 'PATCH', token, body }); setWebhooks(ws => ws.map(w => w.id === editingWhId ? u : w)) }
         else { const w = await apiRequest<AlertWebhookDto>('/webhooks', { method: 'POST', token, body }); setWebhooks(ws => [w, ...ws]) }
       } else {
         if (editingWhId) setWebhooks(ws => ws.map(w => w.id === editingWhId ? { ...w, ...body } : w))
-        else setWebhooks(ws => [{ id: 'wh' + Date.now(), ...body, secret: whSecret || null, created_at: '' }, ...ws])
+        else setWebhooks(ws => [{ id: 'wh' + Date.now(), name: body.name, url: body.url, is_active: body.is_active, created_at: '' }, ...ws])
       }
       toast.success(editingWhId ? 'Webhook updated' : 'Webhook created'); beginCreateWh()
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
   async function toggleWh(w: AlertWebhookDto) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/webhooks/${w.id}`, { method: 'PUT', token, body: { is_active: !w.is_active } })
+      if (hasApiUrl() && token) await apiRequest(`/webhooks/${w.id}`, { method: 'PATCH', token, body: { is_active: !w.is_active } })
       setWebhooks(ws => ws.map(x => x.id === w.id ? { ...x, is_active: !w.is_active } : x))
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
@@ -222,6 +273,34 @@ export default function SettingsPage() {
 
       {/* ── PPE Rules ───────────────────────────────────────── */}
       {activeTab === 'ppe' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <Card>
+          <CardHeader
+            title="Detection threshold"
+            subtitle="Global YOLO confidence floor. Per-camera overrides take precedence."
+          />
+          <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 12, alignItems: 'end' }}>
+              <TextInput
+                label="confidence_min (0.05–1.0)"
+                value={globalConfidenceInput}
+                onChange={setGlobalConfidenceInput}
+                placeholder="0.35"
+              />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Btn variant="primary" onClick={saveGlobalConfidence} disabled={savingGlobalConfidence}>
+                  {savingGlobalConfidence ? 'Saving…' : 'Save threshold'}
+                </Btn>
+              </div>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
+              Current value: <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-1)' }}>{globalConfidence.toFixed(2)}</span>
+              {globalConfidenceUpdatedAt && (
+                <> · last updated {new Date(globalConfidenceUpdatedAt).toLocaleString()}</>
+              )}
+            </div>
+          </div>
+        </Card>
         <Card>
           <CardHeader title="PPE Rules per Zone" subtitle="Define which PPE items are required in each zone" />
           <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -253,6 +332,7 @@ export default function SettingsPage() {
             )}
           </div>
         </Card>
+        </div>
       )}
 
       {/* ── Cameras ─────────────────────────────────────────── */}
@@ -267,6 +347,12 @@ export default function SettingsPage() {
                 <TextInput label="RTSP URL" value={camRtsp} onChange={setCamRtsp} placeholder="rtsp://192.168.1.x:554/stream" />
                 <SelectInput label="Zone" value={camZone} onChange={setCamZone} options={[{ value: '', label: 'No zone' }, ...zones.map(z => ({ value: z.id, label: z.name }))]} />
                 <SelectInput label="Inference FPS" value={camFps} onChange={setCamFps} options={[1,2,3,4,5].map(n => ({ value: String(n), label: `${n} FPS` }))} />
+                <TextInput
+                  label="Confidence Threshold (0.05-1.0)"
+                  value={camThreshold}
+                  onChange={setCamThreshold}
+                  placeholder={`leave empty to use global ${globalConfidence.toFixed(2)}`}
+                />
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Btn variant="primary" onClick={saveCam}>{editingCamId ? 'Update Camera' : 'Add Camera'}</Btn>
@@ -283,7 +369,7 @@ export default function SettingsPage() {
                   <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr>
-                        {['Name', 'Zone', 'RTSP', 'FPS', 'Status', 'Actions'].map(h => <th key={h} style={thStyle}>{h}</th>)}
+                        {['Name', 'Zone', 'RTSP', 'FPS', 'Threshold', 'Status', 'Actions'].map(h => <th key={h} style={thStyle}>{h}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -295,6 +381,11 @@ export default function SettingsPage() {
                           <td style={{ padding: '11px 18px' }}><Tag>{c.zone_name ?? 'No zone'}</Tag></td>
                           <td style={{ padding: '11px 18px', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-3)', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.rtsp_url ?? '—'}</td>
                           <td style={{ padding: '11px 18px', fontFamily: 'var(--font-mono)', fontSize: 12 }}>{c.inference_fps} fps</td>
+                          <td style={{ padding: '11px 18px', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                            {c.detection_confidence != null
+                              ? c.detection_confidence.toFixed(2)
+                              : `global (${globalConfidence.toFixed(2)})`}
+                          </td>
                           <td style={{ padding: '11px 18px' }}>
                             <Badge color={c.status === 'active' ? 'var(--green)' : c.status === 'error' ? 'var(--red)' : 'var(--text-3)'} dimColor={c.status === 'active' ? 'var(--green-dim)' : c.status === 'error' ? 'var(--red-dim)' : 'var(--bg-input)'} size="sm">{c.status}</Badge>
                           </td>
@@ -480,7 +571,7 @@ export default function SettingsPage() {
                   <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr>
-                        {['Name', 'URL', 'Secret', 'Status', 'Actions'].map(h => <th key={h} style={thStyle}>{h}</th>)}
+                        {['Name', 'URL', 'Status', 'Actions'].map(h => <th key={h} style={thStyle}>{h}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -490,9 +581,6 @@ export default function SettingsPage() {
                           onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'transparent'}>
                           <td style={{ padding: '11px 22px', fontWeight: 600 }}>{w.name}</td>
                           <td style={{ padding: '11px 22px', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--blue)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.url}</td>
-                          <td style={{ padding: '11px 22px' }}>
-                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-3)' }}>{w.secret ? '••••••••' : 'None'}</span>
-                          </td>
                           <td style={{ padding: '11px 22px' }}>
                             <Badge color={w.is_active ? 'var(--green)' : 'var(--text-3)'} dimColor={w.is_active ? 'var(--green-dim)' : 'var(--bg-input)'} size="sm">{w.is_active ? 'Active' : 'Inactive'}</Badge>
                           </td>

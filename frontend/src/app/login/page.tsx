@@ -1,10 +1,48 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 import { useToast } from '../../components/ui'
 import { apiRequest, hasApiUrl } from '../../lib/api'
-import { useAuth } from '../../lib/auth'
+import { useAuth, type AuthUser } from '../../lib/auth'
 import type { LoginResponseDto } from '../../types'
+
+function toAuthUser(user: LoginResponseDto['user']): AuthUser {
+  return {
+    id: user.id,
+    full_name: user.full_name,
+    email: user.email,
+    role: user.role,
+    is_active: user.is_active,
+    force_password_change: Boolean(user.force_password_change),
+  }
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: {
+            client_id: string
+            callback: (response: { credential?: string }) => void
+          }) => void
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              type?: 'standard' | 'icon'
+              theme?: 'outline' | 'filled_blue' | 'filled_black'
+              size?: 'large' | 'medium' | 'small'
+              text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin'
+              shape?: 'rectangular' | 'pill' | 'circle' | 'square'
+              logo_alignment?: 'left' | 'center'
+              width?: string | number
+            },
+          ) => void
+        }
+      }
+    }
+  }
+}
 
 function Input({ label, type = 'text', value, onChange, placeholder, disabled }: {
   label: string; type?: string; value: string; onChange: (v: string) => void
@@ -47,6 +85,72 @@ export default function LoginPage() {
   const [pendingToken, setPendingToken] = useState<string | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const [requestingReset, setRequestingReset] = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
+  const googleButtonRef = useRef<HTMLDivElement | null>(null)
+  const googleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() ?? ''
+  const googleScriptUrl = ((import.meta.env.VITE_GOOGLE_GSI_SCRIPT_URL as string | undefined)?.trim() || 'https://accounts.google.com/gsi/client')
+
+  useEffect(() => {
+    if (!hasApiUrl() || !googleClientId || pendingToken || !googleButtonRef.current) return
+
+    function handleGoogleCredential(response: { credential?: string }) {
+      const idToken = response.credential
+      if (!idToken) {
+        toast.error('Google sign-in failed (missing credential)')
+        return
+      }
+      setGoogleLoading(true)
+      void apiRequest<LoginResponseDto>('/auth/google', {
+        method: 'POST',
+        body: { id_token: idToken },
+      })
+        .then((result) => {
+          setAuth({ user: toAuthUser(result.user), token: result.token })
+          navigate('/dashboard')
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Google sign-in failed')
+        })
+        .finally(() => setGoogleLoading(false))
+    }
+
+    function initializeGoogle() {
+      if (!window.google?.accounts?.id || !googleButtonRef.current) return
+      googleButtonRef.current.innerHTML = ''
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: handleGoogleCredential,
+      })
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        width: '360',
+      })
+    }
+
+    if (window.google?.accounts?.id) {
+      initializeGoogle()
+      return
+    }
+
+    const existingScript = document.querySelector(`script[src="${googleScriptUrl}"]`) as HTMLScriptElement | null
+    if (existingScript) {
+      existingScript.addEventListener('load', initializeGoogle)
+      return () => existingScript.removeEventListener('load', initializeGoogle)
+    }
+
+    const script = document.createElement('script')
+    script.src = googleScriptUrl
+    script.async = true
+    script.defer = true
+    script.onload = initializeGoogle
+    document.head.appendChild(script)
+
+    return () => {
+      script.onload = null
+    }
+  }, [googleClientId, googleScriptUrl, pendingToken, navigate, setAuth, toast])
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
@@ -58,7 +162,7 @@ export default function LoginPage() {
         toast.info('Please set a new password to continue.')
         return
       }
-      setAuth({ user: result.user, token: result.token })
+      setAuth({ user: toAuthUser(result.user), token: result.token })
       navigate('/dashboard')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Sign in failed')
@@ -72,7 +176,7 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const result = await apiRequest<LoginResponseDto>('/auth/change-password', { method: 'POST', token: pendingToken, body: { new_password: newPassword } })
-      setAuth({ user: result.user, token: pendingToken })
+      setAuth({ user: toAuthUser(result.user), token: pendingToken })
       toast.success('Password updated')
       navigate('/dashboard')
     } catch (err) {
@@ -94,7 +198,7 @@ export default function LoginPage() {
   function handleDemoLogin() {
     setAuth({
       user: { id: 'demo', full_name: 'Safety Admin', email: 'admin@demo.com', role: 'admin', is_active: true, force_password_change: false },
-      token: 'demo-token',
+      token: crypto.randomUUID(),
     })
     navigate('/dashboard')
   }
@@ -190,6 +294,17 @@ export default function LoginPage() {
                   <button type="button" onClick={handleForgotPassword} disabled={requestingReset} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--blue)', fontSize: 12, fontWeight: 500, fontFamily: 'var(--font-ui)' }}>
                     {requestingReset ? 'Sending…' : 'Forgot password?'}
                   </button>
+                </div>
+              )}
+
+              {!pendingToken && hasApiUrl() && googleClientId && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ flex: 1, height: '0.5px', background: 'var(--border-md)' }}/>
+                    <span style={{ fontSize: 11, color: 'var(--text-4)' }}>or</span>
+                    <div style={{ flex: 1, height: '0.5px', background: 'var(--border-md)' }}/>
+                  </div>
+                  <div ref={googleButtonRef} style={{ display: 'flex', justifyContent: 'center', opacity: googleLoading ? 0.6 : 1, pointerEvents: googleLoading ? 'none' : 'auto' }} />
                 </div>
               )}
 
