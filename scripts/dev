@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+cmd="${1:-}"
+case "${cmd}" in
+  start)
+    exec "${ROOT_DIR}/scripts/start_all.sh"
+    ;;
+  stop)
+    shift || true
+    exec "${ROOT_DIR}/scripts/stop_all.sh" "${@:-}"
+    ;;
+  status)
+    exec "${ROOT_DIR}/scripts/status_all.sh"
+    ;;
+  logs)
+    exec "${ROOT_DIR}/scripts/logs.sh"
+    ;;
+  bootstrap)
+    exec "${ROOT_DIR}/scripts/bootstrap.sh"
+    ;;
+  restart)
+    service="${2:-all}"
+    case "${service}" in
+      all)
+        "${ROOT_DIR}/scripts/stop_all.sh" --all
+        exec "${ROOT_DIR}/scripts/start_all.sh"
+        ;;
+      backend|inference|ingestion)
+        "${ROOT_DIR}/scripts/stop_all.sh" --all
+        exec "${ROOT_DIR}/scripts/start_all.sh"
+        ;;
+      *)
+        echo "Unknown service: ${service}"
+        exit 1
+        ;;
+    esac
+    ;;
+  test)
+    shift || true
+    exec "${ROOT_DIR}/scripts/test_e2e.sh" "${@:-}"
+    ;;
+  *)
+    echo "Usage: scripts/dev {start|stop [--all]|status|logs|bootstrap|restart [service]|test [perf|unit|all]}"
+    exit 1
+    ;;
+esac

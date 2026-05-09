@@ -1,5 +1,30 @@
 # PPE Monitor
 
+## DevOps Start Point
+
+Use the scripts in `scripts/` as the standard local operations entrypoint:
+
+```bash
+./scripts/bootstrap.sh
+./scripts/start_all.sh
+./scripts/status_all.sh
+./scripts/logs.sh
+./scripts/stop_all.sh
+./scripts/stop_all.sh --all
+./scripts/dev start
+./scripts/dev status
+```
+
+What this gives you:
+
+- starts backend, inference, and ingestion with dedicated logs under `.run/`
+- writes PID files for controlled stop/restart workflows
+- performs health checks (`/api/health`, `/health`) after startup
+- validates local prerequisites (runtime binaries, env files, ports, Redis reachability)
+- restarts crashed services with bounded backoff
+- provides a single consistent start point for operators and developers
+- `--all` sweep mode terminates matching dev processes started outside these scripts
+
 ## Environment Setup
 
 This repository uses per-service env files. Start from the checked-in templates:

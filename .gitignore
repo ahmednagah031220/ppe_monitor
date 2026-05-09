@@ -95,5 +95,8 @@ ingestion/.venv/
 # ----------------------------
 # Ignore only ad-hoc root migrations folder; tracked migrations live under backend/src/db/migrations/
 /migrations/
+
+# Legacy SQL scratch under backend/ (canonical migrations: backend/src/db/migrations/)
+backend/migrations/
 .cursor/
 .cursor-plugin/
