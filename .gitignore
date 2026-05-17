@@ -19,6 +19,8 @@ src/.env
 # Build output
 # ----------------------------
 dist/
+frontend/dist/
+backend/dist/
 build/
 out/
 .next/
