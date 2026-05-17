@@ -4,6 +4,7 @@ import { timeAgo, violationLabel, violationColor, violationDim, violationIcon, s
 import { apiRequest, hasApiUrl } from '../../lib/api'
 import { subscribeToViolationEvents } from '../../lib/realtime'
 import { useAuth } from '../../lib/auth'
+import { canResolveViolations } from '../../lib/violationAuth'
 import { PPE_SLUGS, displayPpe, ppeColor, ppeIcon, isMissingPpe, type PPESlug } from '../../lib/ppeLabels'
 import type { ViolationDto, PaginatedResponse } from '../../types'
 import { useBreakpoint } from '../../lib/useBreakpoint'
@@ -18,7 +19,7 @@ export default function ViolationsPage() {
   const { token, user } = useAuth()
   const { toast } = useToast()
   const isAdmin = user?.role === 'admin'
-  const canReview = isAdmin || user?.role === 'supervisor'
+  const canReview = canResolveViolations(user?.role)
 
   // Data state
   const bp = useBreakpoint()
@@ -497,7 +498,7 @@ export default function ViolationsPage() {
               </div>
             ) : (
               <div style={{ padding: '10px 12px', background: 'var(--bg-input)', borderRadius: 'var(--r-sm)', fontSize: 12, color: 'var(--text-3)' }}>
-                Only administrators or supervisors can confirm or dismiss violations.
+                Only administrators or supervisors (advisors) can confirm or dismiss violations.
               </div>
             )}
           </div>
