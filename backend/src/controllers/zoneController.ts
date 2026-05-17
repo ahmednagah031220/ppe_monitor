@@ -1,6 +1,8 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
 import type { ZoneDto } from '../../../shared/dto.js'
+import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
+import { buildDedupeGroupKey } from '../services/zoneResolution.js'
 
 export const createZone = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -11,13 +13,15 @@ export const createZone = async (req: Request, res: Response): Promise<void> => 
       return
     }
 
+    const dedupeKey = buildDedupeGroupKey(name)
     const { rows } = await pool.query<ZoneDto>(
-      `INSERT INTO zone (name, description, required_ppe, is_active)
-       VALUES ($1, $2, COALESCE($3, '{}'::text[]), COALESCE($4, true))
+      `INSERT INTO zone (name, description, required_ppe, is_active, dedupe_group_key)
+       VALUES ($1, $2, COALESCE($3, '{}'::text[]), COALESCE($4, true), $5)
        RETURNING *`,
-      [name, description ?? null, required_ppe ?? null, is_active ?? null]
+      [name, description ?? null, required_ppe ?? null, is_active ?? null, dedupeKey]
     )
 
+    await syncZoneActiveFromCameras(pool)
     res.status(201).json(rows[0])
   } catch (err: any) {
     res.status(500).json({ error: err.message })
@@ -65,15 +69,17 @@ export const updateZone = async (req: Request, res: Response): Promise<void> => 
   try {
     const { name, description, required_ppe, is_active } = req.body
 
+    const dedupeKey = typeof name === 'string' ? buildDedupeGroupKey(name) : null
     const { rows } = await pool.query<ZoneDto>(
       `UPDATE zone
        SET name        = COALESCE($1, name),
            description = COALESCE($2, description),
            required_ppe = COALESCE($3, required_ppe),
-           is_active   = COALESCE($4, is_active)
+           is_active   = COALESCE($4, is_active),
+           dedupe_group_key = COALESCE($6, dedupe_group_key)
        WHERE id = $5
        RETURNING *`,
-      [name, description, required_ppe, is_active, req.params.id]
+      [name, description, required_ppe, is_active, req.params.id, dedupeKey]
     )
 
     if (!rows.length) {
@@ -81,6 +87,7 @@ export const updateZone = async (req: Request, res: Response): Promise<void> => 
       return
     }
 
+    await syncZoneActiveFromCameras(pool)
     res.json(rows[0])
   } catch (err: any) {
     res.status(500).json({ error: err.message })

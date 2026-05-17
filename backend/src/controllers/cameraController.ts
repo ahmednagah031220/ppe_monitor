@@ -1,6 +1,7 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
 import type { CameraDto } from '../../../shared/dto.js'
+import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
 
 async function deactivateCamerasWithoutZone(): Promise<void> {
   await pool.query(
@@ -35,6 +36,7 @@ export const createCamera = async (req: Request, res: Response): Promise<void> =
       ]
     )
 
+    await syncZoneActiveFromCameras(pool)
     res.status(201).json(rows[0])
   } catch (err: any) {
     if (err.code === '23503') {
@@ -48,6 +50,7 @@ export const createCamera = async (req: Request, res: Response): Promise<void> =
 export const getCameras = async (req: Request, res: Response): Promise<void> => {
   try {
     await deactivateCamerasWithoutZone()
+    await syncZoneActiveFromCameras(pool)
     const { zone_id, status } = req.query
     const conditions: string[] = []
     const params: string[] = []
@@ -140,6 +143,7 @@ export const updateCamera = async (req: Request, res: Response): Promise<void> =
       return
     }
 
+    await syncZoneActiveFromCameras(pool)
     res.json(rows[0])
   } catch (err: any) {
     res.status(500).json({ error: err.message })
@@ -158,6 +162,7 @@ export const deleteCamera = async (req: Request, res: Response): Promise<void> =
       return
     }
 
+    await syncZoneActiveFromCameras(pool)
     res.status(204).send()
   } catch (err: any) {
     res.status(500).json({ error: err.message })
