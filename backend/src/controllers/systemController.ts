@@ -1,5 +1,17 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
+import { inferenceServiceUrl } from '../config/runtime.js'
+import {
+  violationDedupeHammingMax,
+  violationDedupeWindowSec,
+  violationActiveExitTimeoutSec,
+  violationClusterHammingMax,
+  violationMergeSingleActiveInZone,
+  violationFingerprintAnchorsCap,
+  violationReidClusterHammingMax,
+  violationReidTemporalSec,
+  violationSameCameraClusterHammingMax,
+} from '../services/violationDedupe.js'
 
 const HEARTBEAT_STALE_SECONDS = 15
 const INFERENCE_HEALTH_CACHE_TTL_MS = 2_500
@@ -14,7 +26,7 @@ async function inferenceHealthOk(): Promise<boolean> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 1500)
   try {
-    const res = await fetch('http://localhost:8000/health', { signal: controller.signal })
+    const res = await fetch(`${inferenceServiceUrl()}/health`, { signal: controller.signal })
     const ok = res.ok
     inferenceHealthCache = { ok, expiresAtMs: now + INFERENCE_HEALTH_CACHE_TTL_MS }
     return ok
@@ -79,6 +91,17 @@ export const getSystemStatus = async (_req: Request, res: Response): Promise<voi
       ingestion: { ok: ingestionOk },
       cameras: { active_count: activeCount },
       live_pipeline_ok: inferenceOk && ingestionOk && activeCount > 0,
+      violation_dedupe: {
+        window_sec: violationDedupeWindowSec(),
+        hamming_max: violationDedupeHammingMax(),
+        active_exit_timeout_sec: violationActiveExitTimeoutSec(),
+        cluster_hamming_max: violationClusterHammingMax(),
+        same_camera_cluster_hamming_max: violationSameCameraClusterHammingMax(),
+        reid_temporal_sec: violationReidTemporalSec(),
+        reid_cluster_hamming_max: violationReidClusterHammingMax(),
+        merge_single_active_in_zone: violationMergeSingleActiveInZone(),
+        fp_anchors_cap: violationFingerprintAnchorsCap(),
+      },
     })
   } catch {
     res.status(503).json({
@@ -87,6 +110,17 @@ export const getSystemStatus = async (_req: Request, res: Response): Promise<voi
       ingestion: { ok: false },
       cameras: { active_count: 0 },
       live_pipeline_ok: false,
+      violation_dedupe: {
+        window_sec: violationDedupeWindowSec(),
+        hamming_max: violationDedupeHammingMax(),
+        active_exit_timeout_sec: violationActiveExitTimeoutSec(),
+        cluster_hamming_max: violationClusterHammingMax(),
+        same_camera_cluster_hamming_max: violationSameCameraClusterHammingMax(),
+        reid_temporal_sec: violationReidTemporalSec(),
+        reid_cluster_hamming_max: violationReidClusterHammingMax(),
+        merge_single_active_in_zone: violationMergeSingleActiveInZone(),
+        fp_anchors_cap: violationFingerprintAnchorsCap(),
+      },
     })
   }
 }
