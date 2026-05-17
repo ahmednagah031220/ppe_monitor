@@ -102,3 +102,4 @@ ingestion/.venv/
 backend/migrations/
 .cursor/
 .cursor-plugin/
+*graphify*
