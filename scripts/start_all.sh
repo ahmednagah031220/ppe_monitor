@@ -88,7 +88,7 @@ PY
   ensure_redis_reachable
 
   ensure_port_free 3000
-  ensure_port_free 5173
+  # ensure_port_free 5173
   ensure_port_free 8000
 }
 
@@ -153,3 +153,7 @@ echo "PIDs:"
 echo "  backend:   $(cat "${BACKEND_PID_FILE}")"
 echo "  inference: $(cat "${INFERENCE_PID_FILE}")"
 echo "  ingestion: $(cat "${INGESTION_PID_FILE}")"
+echo
+echo "First-time DB cameras (zone + RTSP rows for ingestion):"
+echo "  ${ROOT_DIR}/scripts/seed-pipeline-cameras.sh"
+echo "  (or: ${ROOT_DIR}/scripts/dev seed-cameras)"

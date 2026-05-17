@@ -21,6 +21,9 @@ case "${cmd}" in
   bootstrap)
     exec "${ROOT_DIR}/scripts/bootstrap.sh"
     ;;
+  seed-cameras)
+    exec "${ROOT_DIR}/scripts/seed-pipeline-cameras.sh"
+    ;;
   restart)
     service="${2:-all}"
     case "${service}" in
@@ -43,7 +46,7 @@ case "${cmd}" in
     exec "${ROOT_DIR}/scripts/test_e2e.sh" "${@:-}"
     ;;
   *)
-    echo "Usage: scripts/dev {start|stop [--all]|status|logs|bootstrap|restart [service]|test [perf|unit|all]}"
+    echo "Usage: scripts/dev {start|stop [--all]|status|logs|bootstrap|seed-cameras|restart [service]|test [perf|unit|all]}"
     exit 1
     ;;
 esac
