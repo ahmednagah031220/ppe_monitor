@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from typing import Callable
 
+from core.env_util import require_env
 from core.logger import get_logger
 
 from .base import PPEDetector
@@ -26,13 +27,6 @@ def unregister(name: str) -> None:
 
 def registered() -> list[str]:
     return sorted(_registry.keys())
-
-
-def require_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Missing required environment variable: {name}")
-    return value
 
 
 def build_detector(model_class: str, checkpoint: str | None = None) -> PPEDetector:
@@ -76,6 +70,7 @@ def _register_builtin_detectors() -> None:
 
     for alias in (
         "ultralytics",
+        "ppe_custom",
         "yolo",
         "yolov5",
         "yolov8",

@@ -1,12 +1,13 @@
 import asyncio
 import io
-import os
+import logging
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -18,56 +19,26 @@ load_dotenv()
 from core.annotator import annotate_frame, encode_jpeg, encode_mp4_clip
 from core.compliance import ViolationResult, check_compliance
 from core.events import EventManager, FrameRecord, ViolationEvent
+from core.identity_fingerprint import fingerprint_uint64_to_hex
 from core.logger import get_logger
+from core.recording_env import (
+    DEFAULT_REQUIRED_PPE,
+    EVIDENCE_VIDEO_FPS,
+    EVENT_CROSS_CAM_MAX_HAMMING,
+    EVENT_FP_MERGE_MAX_HAMMING,
+    EVENT_FP_MERGE_MIN_IOU,
+    EVENT_MAX_DURATION_SEC,
+    EVENT_ZONE_POST_FINALIZE_SUPPRESS_SEC,
+    EVENT_ZONE_SESSION_IDLE_SEC,
+    INFERENCE_CORS_ORIGINS,
+    POST_RECORD_GRACE_SEC,
+    POST_RECORD_MIN_SEC,
+    PRE_RECORD_SEC,
+    ROLLING_BUFFER_FRAMES,
+    SWEEP_INTERVAL_SEC,
+)
 from core.storage import upload_snapshot
 from models.manager import ModelRegistry
-
-
-def require_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Missing required environment variable: {name}")
-    return value
-
-
-def _bounded_float(name: str, default: float, low: float, high: float) -> float:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(low, min(high, float(raw)))
-    except ValueError:
-        return default
-
-
-def _bounded_int(name: str, default: int, low: int, high: int) -> int:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(low, min(high, int(raw)))
-    except ValueError:
-        return default
-
-
-DEFAULT_REQUIRED_PPE = require_env("DEFAULT_REQUIRED_PPE")
-EVIDENCE_VIDEO_FPS = _bounded_int("EVIDENCE_VIDEO_FPS", 6, 1, 15)
-PRE_RECORD_SEC = _bounded_float("PRE_RECORD_SEC", 10.0, 2.0, 60.0)
-# Default 2s post window keeps the realtime "snapshot now, video shortly after"
-# UX promised by the plan; can be increased per environment via env var.
-POST_RECORD_MIN_SEC = _bounded_float("POST_RECORD_MIN_SEC", 2.0, 0.0, 600.0)
-POST_RECORD_GRACE_SEC = _bounded_float("POST_RECORD_GRACE_SEC", 1.5, 0.1, 30.0)
-EVENT_MAX_DURATION_SEC = _bounded_float("EVENT_MAX_DURATION_SEC", 300.0, POST_RECORD_MIN_SEC, 3600.0)
-SWEEP_INTERVAL_SEC = _bounded_float("SWEEP_INTERVAL_SEC", 1.0, 0.25, 30.0)
-INFERENCE_CORS_ORIGINS = [
-    origin.strip()
-    for origin in require_env("INFERENCE_CORS_ORIGINS").split(",")
-    if origin.strip()
-]
-
-# Sized so the rolling pre-buffer covers PRE_RECORD_SEC + a small headroom and
-# active events that grow up to EVENT_MAX_DURATION_SEC are bounded by frame rate.
-ROLLING_BUFFER_FRAMES = max(8, int((PRE_RECORD_SEC + 2.0) * EVIDENCE_VIDEO_FPS))
 
 
 # ── State ─────────────────────────────────────────────────────────────────────
@@ -78,6 +49,11 @@ event_manager: EventManager = EventManager(
     post_record_grace_sec=POST_RECORD_GRACE_SEC,
     event_max_duration_sec=EVENT_MAX_DURATION_SEC,
     rolling_buffer_max_frames=ROLLING_BUFFER_FRAMES,
+    cross_camera_max_hamming=EVENT_CROSS_CAM_MAX_HAMMING,
+    zone_session_idle_sec=EVENT_ZONE_SESSION_IDLE_SEC,
+    zone_post_finalize_suppress_sec=EVENT_ZONE_POST_FINALIZE_SUPPRESS_SEC,
+    fingerprint_merge_max_hamming=EVENT_FP_MERGE_MAX_HAMMING,
+    fingerprint_merge_min_iou=EVENT_FP_MERGE_MIN_IOU,
 )
 logger = get_logger("inference")
 
@@ -105,7 +81,7 @@ def _warn_default_threshold_once(camera_id: str) -> None:
     if camera_id in _DEFAULT_THRESHOLD_WARNED:
         return
     _DEFAULT_THRESHOLD_WARNED.add(camera_id)
-    logger.info(
+    logger.debug(
         "No confidence_threshold provided for camera %s; using detector default",
         camera_id,
     )
@@ -134,9 +110,33 @@ async def _sweeper_loop(stop_event: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    for noisy in ("uvicorn.access", "watchfiles", "watchfiles.main"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    for noisy in ("ultralytics", "torch"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
     logger.info("Bootstrapping model registry…")
     await model_registry.bootstrap_default(version="default")
     logger.info("Model registry ready ✓")
+    logger.info(
+        "inference_startup_config",
+        extra={
+            "ppe_fields": {
+                "evidence_video_fps": EVIDENCE_VIDEO_FPS,
+                "pre_record_sec": PRE_RECORD_SEC,
+                "post_record_min_sec": POST_RECORD_MIN_SEC,
+                "post_record_grace_sec": POST_RECORD_GRACE_SEC,
+                "event_max_duration_sec": EVENT_MAX_DURATION_SEC,
+                "sweep_interval_sec": SWEEP_INTERVAL_SEC,
+                "rolling_buffer_frames": ROLLING_BUFFER_FRAMES,
+                "event_cross_cam_max_hamming": EVENT_CROSS_CAM_MAX_HAMMING,
+                "event_zone_session_idle_sec": EVENT_ZONE_SESSION_IDLE_SEC,
+                "event_zone_post_finalize_suppress_sec": EVENT_ZONE_POST_FINALIZE_SUPPRESS_SEC,
+                "event_fp_merge_max_hamming": EVENT_FP_MERGE_MAX_HAMMING,
+                "event_fp_merge_min_iou": EVENT_FP_MERGE_MIN_IOU,
+            }
+        },
+    )
 
     stop_event = asyncio.Event()
     sweeper_task = asyncio.create_task(_sweeper_loop(stop_event), name="event-sweeper")
@@ -171,6 +171,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def add_request_id_header(request: Request, call_next):
+    """Echo/propagate ``X-Request-Id`` for log correlation with callers (ingestion, probes)."""
+    incoming = (request.headers.get("x-request-id") or "").strip()
+    rid = incoming or str(uuid.uuid4())
+    request.state.request_id = rid
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = rid
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=INFERENCE_CORS_ORIGINS,
@@ -194,10 +206,13 @@ class StartedEventOut(BaseModel):
     id: str
     camera_id: str
     track_id: str
+    session_id: str
     started_at: str
     missing_ppe: list[str]
+    delta_missing_ppe: list[str]
     confidence: float
     snapshot_url: str
+    identity_fingerprint: str = ""
 
 
 class FinalizedEventOut(BaseModel):
@@ -267,9 +282,12 @@ async def _capture_started_snapshot(event: ViolationEvent) -> bool:
             stem=stem,
         )
         event.snapshot_url = url
-        logger.info(
-            f"Event {event.id[:8]} started track={event.track_id} "
-            f"missing={sorted(event.missing_ppe)} snapshot={url}"
+        logger.debug(
+            "Event %s started track=%s missing=%s snapshot=%s",
+            event.id[:8],
+            event.track_id,
+            sorted(event.active_missing_ppe),
+            url,
         )
         return True
     except Exception as e:
@@ -323,9 +341,12 @@ async def _finalize_event_media(event: ViolationEvent) -> None:
         )
         event.video_url = video_url
         event.thumbnail_url = thumbnail_url
-        logger.info(
-            f"Event {event.id[:8]} video ready track={event.track_id} "
-            f"frames={len(annotated)} url={video_url}"
+        logger.debug(
+            "Event %s video ready track=%s frames=%s url=%s",
+            event.id[:8],
+            event.track_id,
+            len(annotated),
+            video_url,
         )
     except Exception as e:
         logger.warning(f"Event {event.id[:8]} video finalize failed: {e}")
@@ -437,6 +458,10 @@ async def detect(
         default=None,
         description="Optional model version override. Defaults to active version.",
     ),
+    zone_id: str | None = Form(
+        default=None,
+        description="Optional zone UUID for cross-camera violation deduplication",
+    ),
 ):
     """Run PPE detection on a single frame.
 
@@ -486,7 +511,10 @@ async def detect(
 
     record = FrameRecord(detected_at=detected_at, bgr=bgr, results=results)
     await event_manager.record_frame(camera_id, record)
-    opened_events = await event_manager.update_with_results(camera_id, record)
+    z_clean = (zone_id or "").strip() or None
+    opened_events = await event_manager.update_with_results(
+        camera_id, record, zone_id=z_clean,
+    )
 
     # Snapshot upload happens synchronously on the hot path so we honour the
     # "no snapshot, no violation" invariant. Local-disk uploads are sub-ms;
@@ -529,10 +557,13 @@ async def detect(
                 id=event.id,
                 camera_id=event.camera_id,
                 track_id=event.track_id,
+                session_id=event.session_id,
                 started_at=event.started_at.isoformat(),
-                missing_ppe=sorted(event.missing_ppe),
+                missing_ppe=sorted(event.last_drained_delta_ppe),
+                delta_missing_ppe=sorted(event.last_drained_delta_ppe),
                 confidence=round(float(event.confidence_max), 3),
                 snapshot_url=str(event.snapshot_url),
+                identity_fingerprint=fingerprint_uint64_to_hex(event.identity_fingerprint),
             )
             for event in started_recent
             if event.snapshot_url
@@ -544,7 +575,7 @@ async def detect(
                 track_id=event.track_id,
                 started_at=event.started_at.isoformat(),
                 ended_at=(event.finalized_at or event.last_seen_at).isoformat(),
-                missing_ppe=sorted(event.missing_ppe),
+                missing_ppe=sorted(event.active_missing_ppe),
                 confidence=round(float(event.confidence_max), 3),
                 snapshot_url=event.snapshot_url,
                 video_url=event.video_url,
@@ -563,6 +594,7 @@ async def predict(
     required_ppe: str = Form(default=DEFAULT_REQUIRED_PPE),
     confidence_threshold: float | None = Form(default=None),
     model_version: str | None = Form(default=None),
+    zone_id: str | None = Form(default=None),
 ):
     return await detect(
         frame=frame,
@@ -571,4 +603,5 @@ async def predict(
         required_ppe=required_ppe,
         confidence_threshold=confidence_threshold,
         model_version=model_version,
+        zone_id=zone_id,
     )

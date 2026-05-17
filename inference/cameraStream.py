@@ -5,10 +5,10 @@ import cv2
 import time
 import signal
 import sys
-import os
 
 from dotenv import load_dotenv
 
+from core.env_util import require_env
 from core.logger import get_logger
 
 load_dotenv()
@@ -16,12 +16,6 @@ load_dotenv()
 _log = get_logger("inference.camera_viewer")
 
 # ── Config ────────────────────────────────────────────────────────────────────
-
-def require_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Missing required environment variable: {name}")
-    return value
 
 
 def require_positive_int_env(name: str) -> int:

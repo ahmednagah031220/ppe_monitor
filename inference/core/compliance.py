@@ -19,8 +19,9 @@ def check_compliance(
     """
     Filter detections against a zone's required_ppe list.
 
-    The model always detects all 5 PPE classes.
-    A detection is only a violation if the missing item is in required_ppe.
+    Raw ``missing_ppe`` on each detection lists absent items the model can
+    evaluate for that person (canonical keys such as ``helmet``, ``vest``).
+    A zone violation is only raised when a missing item is in ``required_ppe``.
 
     Args:
         detections:   raw model output

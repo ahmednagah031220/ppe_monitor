@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from pathlib import Path
 
 import numpy as np
 
@@ -13,6 +14,7 @@ except Exception as import_error:
 else:
     YOLO_IMPORT_ERROR = None
 
+from core.env_util import require_env
 from core.logger import get_logger
 
 from .base import PPEDetector, Detection, PPE_CLASSES
@@ -20,15 +22,30 @@ from .base import PPEDetector, Detection, PPE_CLASSES
 _log = get_logger("inference.ultralytics")
 
 
-def require_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Missing required environment variable: {name}")
-    return value
+def resolve_model_checkpoint(explicit: str | None) -> str:
+    """Prefer explicit arg, then ``MODEL_CHECKPOINT``, then ``inference/model.pt``."""
+    if explicit is not None and str(explicit).strip():
+        return str(explicit).strip()
+    env = os.getenv("MODEL_CHECKPOINT", "").strip()
+    if env:
+        return env
+    inference_root = Path(__file__).resolve().parents[1]
+    bundled = inference_root / "model.pt"
+    if bundled.is_file():
+        return str(bundled)
+    raise RuntimeError(
+        "MODEL_CHECKPOINT is not set and inference/model.pt was not found. "
+        "Set MODEL_CHECKPOINT to your weights path.",
+    )
 
 
 PERSON_CLASS_ID = 5
-CONFIDENCE_THRESHOLD = float(require_env("DETECTION_CONFIDENCE"))
+try:
+    CONFIDENCE_THRESHOLD = float(require_env("DETECTION_CONFIDENCE"))
+except ValueError as exc:
+    raise RuntimeError("DETECTION_CONFIDENCE must be a number") from exc
+if not (0.0 < CONFIDENCE_THRESHOLD <= 1.0):
+    raise RuntimeError("DETECTION_CONFIDENCE must be greater than 0 and at most 1")
 GENERIC_MODEL_ASSUME_PPE_MISSING = os.getenv("GENERIC_MODEL_ASSUME_PPE_MISSING", "true").strip().lower() in {
     "1",
     "true",
@@ -41,13 +58,17 @@ class UltralyticsDetector(PPEDetector):
     """
     Loads any Ultralytics-compatible checkpoint (`.pt` or hub id).
 
-    Set ``MODEL_CHECKPOINT`` to your weights; use a PPE-trained head when available.
+    Custom PPE-YOLOv11s (AFPN / CA) weights require :mod:`ppe_custom` to be imported
+    before construction; this class imports it automatically so ``parse_model``
+    matches the trained architecture.
     """
 
     def __init__(self, checkpoint: str | None = None):
         if YOLO is None:
             raise RuntimeError(f"ultralytics is unavailable: {YOLO_IMPORT_ERROR}")
-        self.checkpoint = checkpoint or require_env("MODEL_CHECKPOINT")
+        import ppe_custom  # noqa: F401 — register custom blocks + parse_model before load
+
+        self.checkpoint = resolve_model_checkpoint(checkpoint)
         self.model = YOLO(self.checkpoint)
         self.conf = CONFIDENCE_THRESHOLD
         self.class_names: dict[int, str] = self._normalize_names(getattr(self.model, "names", {}))
@@ -57,6 +78,14 @@ class UltralyticsDetector(PPEDetector):
             class_id = self._find_class_id(ppe, default=None)
             if class_id is not None:
                 self.ppe_class_ids[ppe] = class_id
+        # e.g. no_helmet → treat as helmet absent when the box overlaps the person
+        self._negative_class_to_key: dict[int, str] = {}
+        for neg_label, pos_key in (("no_helmet", "helmet"), ("no_vest", "vest")):
+            if pos_key not in PPE_CLASSES:
+                continue
+            neg_id = self._find_class_id(neg_label, default=None)
+            if neg_id is not None:
+                self._negative_class_to_key[neg_id] = pos_key
         self.person_only_mode = len(self.ppe_class_ids) == 0
         if self.person_only_mode:
             _log.warning(
@@ -159,6 +188,7 @@ class UltralyticsDetector(PPEDetector):
 
             person_boxes = []
             ppe_boxes: list[tuple[list[float], str]] = []
+            neg_boxes: list[tuple[list[float], str]] = []
 
             for box in boxes:
                 cls_id = int(box.cls[0])
@@ -181,6 +211,8 @@ class UltralyticsDetector(PPEDetector):
                         "conf": conf_b,
                         "track_id": track_id,
                     })
+                elif cls_id in self._negative_class_to_key:
+                    neg_boxes.append((xyxy, self._negative_class_to_key[cls_id]))
                 elif not self.person_only_mode:
                     for ppe_label, ppe_class_id in self.ppe_class_ids.items():
                         if cls_id == ppe_class_id:
@@ -204,6 +236,9 @@ class UltralyticsDetector(PPEDetector):
                     for ppe_xyxy, ppe_class in ppe_boxes:
                         if self._overlaps(ppe_xyxy, [px1, py1, px2, py2]):
                             ppe_status[ppe_class] = True
+                    for neg_xyxy, neg_key in neg_boxes:
+                        if self._overlaps(neg_xyxy, [px1, py1, px2, py2]):
+                            ppe_status[neg_key] = False
 
                 missing = [
                     cls

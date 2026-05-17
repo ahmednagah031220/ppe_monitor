@@ -2,7 +2,7 @@ import uuid
 
 import numpy as np
 
-from .base import Detection, PPEDetector
+from .base import Detection, PPEDetector, PPE_CLASSES
 
 
 class HeuristicDetector(PPEDetector):
@@ -22,17 +22,10 @@ class HeuristicDetector(PPEDetector):
 
         helmet_present = float(top_region.mean()) > 85.0
         vest_present = float(torso_region.mean()) > 75.0
-        gloves_present = True
-        goggles_present = True
-        boots_present = True
 
-        ppe_status = {
-            "helmet": helmet_present,
-            "vest": vest_present,
-            "gloves": gloves_present,
-            "goggles": goggles_present,
-            "boots": boots_present,
-        }
+        ppe_status = {cls: True for cls in PPE_CLASSES}
+        ppe_status["helmet"] = helmet_present
+        ppe_status["vest"] = vest_present
         missing = [label for label, present in ppe_status.items() if not present]
 
         return [

@@ -3,7 +3,10 @@ from dataclasses import dataclass
 import numpy as np
 
 
-PPE_CLASSES = ["helmet", "vest", "gloves", "goggles", "boots"]
+# Canonical keys used for compliance, zone ``required_ppe``, and overlap logic.
+# Custom checkpoints may also expose ``no_helmet`` / ``no_vest`` class ids;
+# the detector maps those onto helmet/vest as explicit negative evidence.
+PPE_CLASSES = ["helmet", "vest"]
 
 
 @dataclass

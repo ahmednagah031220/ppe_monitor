@@ -3,6 +3,8 @@ import logging
 import os
 from datetime import datetime, timezone
 
+_SERVICE = "ppe-inference"
+
 
 def get_logger(name: str) -> logging.Logger:
     logger = logging.getLogger(name)
@@ -13,15 +15,29 @@ def get_logger(name: str) -> logging.Logger:
     handler = logging.StreamHandler()
     log_format = os.getenv("LOG_FORMAT", "text").lower()
     if log_format == "json":
+
         class JsonFormatter(logging.Formatter):
             def format(self, record: logging.LogRecord) -> str:
-                payload = {
+                payload: dict[str, object] = {
                     "ts": datetime.now(timezone.utc).isoformat(),
                     "level": record.levelname,
+                    "service": _SERVICE,
                     "logger": record.name,
-                    "message": record.getMessage(),
+                    "msg": record.getMessage(),
                 }
-                return json.dumps(payload)
+                extra = getattr(record, "ppe_fields", None)
+                if isinstance(extra, dict):
+                    for k, v in extra.items():
+                        if k not in payload:
+                            payload[k] = v
+                if record.exc_info:
+                    exc_text = self.formatException(record.exc_info).strip()
+                    max_len = 12_000
+                    if len(exc_text) > max_len:
+                        exc_text = exc_text[:max_len] + "...(truncated)"
+                    payload["err"] = exc_text
+                return json.dumps(payload, default=str)
+
         handler.setFormatter(JsonFormatter())
     else:
         handler.setFormatter(logging.Formatter("[%(name)s] %(message)s"))
