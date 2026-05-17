@@ -1,17 +1,6 @@
-function normalizeWsBase(): string {
-  const configuredWsUrl = (import.meta.env.VITE_WS_URL as string | undefined)?.replace(/\/$/, '')
-  if (configuredWsUrl) return configuredWsUrl
+import { websocketBaseUrl } from '../config/runtimeEnv.js'
 
-  const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '')
-  if (!apiBase) return ''
-
-  const origin = apiBase.endsWith('/api') ? apiBase.slice(0, -4) : apiBase
-  if (origin.startsWith('https://')) return `wss://${origin.slice('https://'.length)}`
-  if (origin.startsWith('http://')) return `ws://${origin.slice('http://'.length)}`
-  return origin
-}
-
-const WS_BASE = normalizeWsBase()
+const WS_BASE = websocketBaseUrl()
 
 export interface ViolationEvent {
   type: string

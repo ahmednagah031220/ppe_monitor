@@ -12,7 +12,8 @@ import LoginPage from './app/login/page'
 import ResetPasswordPage from './app/reset-password/page'
 import SetupAccountPage from './app/setup-account/page'
 import { useAuth } from './lib/auth'
-import { fetchSystemStatus } from './lib/systemStatus'
+import { fetchSystemStatus, type SystemStatus } from './lib/systemStatus'
+import { getBackendHealthUrl } from './lib/api'
 
 function Layout({ children, livePipelineReady }: { children: React.ReactNode; livePipelineReady: boolean | null }) {
   return (
@@ -30,16 +31,22 @@ function AuthGuard({ children }: { children: (state: { livePipelineReady: boolea
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [livePipelineReady, setLivePipelineReady] = useState<boolean | null>(null)
+  const [pipelineStatus, setPipelineStatus] = useState<SystemStatus | null>(null)
 
   useEffect(() => {
     async function checkReadiness() {
       if (!token) return
       try {
-        const backendOk = await fetch('http://localhost:3000/api/health').then((res) => res.ok)
+        const healthUrl = getBackendHealthUrl()
+        if (!healthUrl) {
+          throw new Error('VITE_API_BASE_URL is not set — cannot reach backend')
+        }
+        const backendOk = await fetch(healthUrl).then((res) => res.ok)
         if (!backendOk) {
           throw new Error('Backend service is not ready')
         }
         const status = await fetchSystemStatus(token)
+        setPipelineStatus(status)
         setLivePipelineReady(status.live_pipeline_ok)
         setReady(true)
         setError(null)
@@ -75,7 +82,45 @@ function AuthGuard({ children }: { children: (state: { livePipelineReady: boolea
             textAlign: 'center',
           }}
         >
-          Live detection pipeline is unavailable. You can still review historical violations and analytics.
+          <div>
+            Live detection pipeline is unavailable. You can still review historical violations and analytics.
+          </div>
+          {pipelineStatus && (
+            <div style={{ fontSize: 12, marginTop: 8, lineHeight: 1.45, maxWidth: 720, marginLeft: 'auto', marginRight: 'auto' }}>
+              Inference reachability: <strong>{pipelineStatus.inference.ok ? 'yes' : 'no'}</strong>
+              {' · '}
+              Ingestion heartbeat (last 15s): <strong>{pipelineStatus.ingestion.ok ? 'yes' : 'no'}</strong>
+              {' · '}
+              Active cameras assigned to a zone: <strong>{pipelineStatus.cameras.active_count}</strong>
+              {' '}
+              — all three checks must pass for the Live badge. Start Redis, inference (port 8000), and ingestion with the same{' '}
+              <code style={{ fontSize: 11 }}>PPE_INTERNAL_API_SECRET</code> as the backend; register each RTSP camera under a zone in Settings.
+              {pipelineStatus.violation_dedupe ? (
+                <>
+                  {' '}
+                  Active violation merge (server): exit timeout{' '}
+                  <strong>{pipelineStatus.violation_dedupe.active_exit_timeout_sec ?? '—'}s</strong>, cluster Hamming max{' '}
+                  <strong>{pipelineStatus.violation_dedupe.cluster_hamming_max ?? '—'}</strong>
+                  {typeof pipelineStatus.violation_dedupe.same_camera_cluster_hamming_max === 'number' ? (
+                    <>
+                      , same-camera max <strong>{pipelineStatus.violation_dedupe.same_camera_cluster_hamming_max}</strong>
+                    </>
+                  ) : null}
+                  {typeof pipelineStatus.violation_dedupe.reid_temporal_sec === 'number' &&
+                  pipelineStatus.violation_dedupe.reid_temporal_sec > 0 ? (
+                    <>
+                      , cross-camera re-ID <strong>{pipelineStatus.violation_dedupe.reid_temporal_sec}s</strong> / Hamming{' '}
+                      <strong>{pipelineStatus.violation_dedupe.reid_cluster_hamming_max ?? '—'}</strong>
+                    </>
+                  ) : null}
+                  {pipelineStatus.violation_dedupe.merge_single_active_in_zone ? (
+                    <> (single-occupant aggressive merge on)</>
+                  ) : null}
+                  .
+                </>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
       {children({ livePipelineReady })}

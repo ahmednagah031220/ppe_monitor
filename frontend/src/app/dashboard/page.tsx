@@ -85,6 +85,7 @@ export default function DashboardPage() {
 
   const openCount = useMemo(() => violations.filter((violation) => !violation.resolved_at).length, [violations])
   const onlineCams = useMemo(() => cameras.filter((camera) => camera.status === 'active').length, [cameras])
+  const inactiveCameras = useMemo(() => Math.max(0, cameras.length - onlineCams), [cameras.length, onlineCams])
   const byDay = analytics?.by_day ?? []
   const compliance = analytics?.summary.compliance_rate ?? 0
 
@@ -100,7 +101,11 @@ export default function DashboardPage() {
           icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>}
         />
         <MetricCard
-          label="Cameras Online" value={`${onlineCams}/${cameras.length}`} delta="1 degraded, 1 offline" deltaDir="neutral" accent="var(--green)"
+          label="Cameras Online"
+          value={`${onlineCams}/${cameras.length}`}
+          delta={cameras.length === 0 ? 'Add cameras in Settings' : `${inactiveCameras} not active`}
+          deltaDir="neutral"
+          accent="var(--green)"
           icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>}
         />
         <MetricCard

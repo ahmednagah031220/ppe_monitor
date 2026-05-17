@@ -1,5 +1,9 @@
-const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
-const API_BASE = RAW_API_BASE ? (RAW_API_BASE.endsWith('/api') ? RAW_API_BASE : `${RAW_API_BASE}/api`) : ''
+import { apiBaseUrl as API_BASE } from '../config/runtimeEnv.js'
+
+/** Backend `/api/health` URL, or null if `VITE_API_BASE_URL` is unset. */
+export function getBackendHealthUrl(): string | null {
+  return API_BASE ? `${API_BASE}/health` : null
+}
 
 interface RequestOptions {
   method?: string
