@@ -9,6 +9,7 @@ with the deferred video / thumbnail URLs once the recording window closes.
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
@@ -19,20 +20,26 @@ def _started_event(
     event_id: str,
     *,
     track_id: str = "trk_1",
+    session_id: str = "550e8400-e29b-41d4-a716-446655440000",
     missing: tuple[str, ...] = ("helmet",),
     confidence: float = 0.9,
     started_at: str = "2026-01-01T00:00:00Z",
     snapshot_url: str | None = "http://snapshots/cam-1/event.jpg",
+    identity_fingerprint: str | None = None,
 ) -> dict:
-    return {
+    d = {
         "id": event_id,
         "camera_id": "cam-1",
         "track_id": track_id,
+        "session_id": session_id,
         "started_at": started_at,
-        "missing_ppe": list(missing),
+        "delta_missing_ppe": list(missing),
         "confidence": confidence,
         "snapshot_url": snapshot_url,
     }
+    if identity_fingerprint:
+        d["identity_fingerprint"] = identity_fingerprint
+    return d
 
 
 def _finalized_event(
@@ -56,6 +63,10 @@ class _FakeResponse:
         self.status_code = status_code
         self.text = text
 
+    def json(self):
+        s = self.text.strip()
+        return json.loads(s) if s else {}
+
 
 class _FakeClient:
     """Captures every HTTP request without doing IO."""
@@ -65,6 +76,7 @@ class _FakeClient:
         self.patches: list[dict] = []
         self.next_post_status = 201
         self.next_patch_status = 200
+        self.post_response_text = "{}"
 
     async def __aenter__(self):
         return self
@@ -74,7 +86,7 @@ class _FakeClient:
 
     async def post(self, url, json=None, headers=None):
         self.posts.append({"url": url, "json": json, "headers": headers})
-        return _FakeResponse(self.next_post_status)
+        return _FakeResponse(self.next_post_status, self.post_response_text)
 
     async def patch(self, url, json=None, headers=None):
         self.patches.append({"url": url, "json": json, "headers": headers})
@@ -109,7 +121,8 @@ async def test_started_event_posts_with_event_id_and_snapshot():
     assert payload["snapshot_url"] == "http://snapshots/cam-1/event.jpg"
     assert payload["camera_id"] == "cam-1"
     assert payload["zone_id"] == "zone-1"
-    assert payload["missing_ppe"] == ["helmet"]
+    assert payload["delta_missing_ppe"] == ["helmet"]
+    assert payload["session_id"] == "550e8400-e29b-41d4-a716-446655440000"
 
 
 @pytest.mark.asyncio
@@ -176,8 +189,10 @@ async def test_started_event_normalizes_legacy_ppe_labels():
             events=[_started_event("evt-x", missing=("no_helmet", "no_safety_boots"))],
         )
 
-    assert len(fake.posts) == 1
-    assert sorted(fake.posts[0]["json"]["missing_ppe"]) == ["boots", "helmet"]
+    assert len(fake.posts) == 2
+    payloads = [p["json"] for p in fake.posts]
+    types = sorted(p["delta_missing_ppe"][0] for p in payloads)
+    assert types == ["boots", "helmet"]
 
 
 @pytest.mark.asyncio
@@ -221,6 +236,37 @@ async def test_finalized_event_patches_media_to_correct_url():
     assert patch_call["url"].endswith("/violations/by-event/evt-aaa/media")
     assert patch_call["json"]["video_url"] == "http://snapshots/cam-1/event.mp4"
     assert patch_call["json"]["thumbnail_url"] == "http://snapshots/cam-1/event_thumb.jpg"
+
+
+@pytest.mark.asyncio
+async def test_dedupe_response_maps_finalized_patch_to_canonical_event_id():
+    from workers.inference_worker import InferenceWorker
+
+    worker = InferenceWorker(concurrency=1)
+    fake = _FakeClient()
+    fake.next_post_status = 200
+    fake.post_response_text = json.dumps(
+        {"deduplicated": True, "canonical_event_id": "evt-canonical"}
+    )
+
+    with patch(
+        "workers.inference_worker.httpx.AsyncClient",
+        lambda *a, **kw: _fake_factory(fake),
+    ):
+        await worker._report_started_events(
+            camera_id="cam-1",
+            zone_id="zone-1",
+            events=[
+                _started_event(
+                    "evt-shadow",
+                    identity_fingerprint="a1b2c3d4e5f60718",
+                )
+            ],
+        )
+        await worker._report_finalized_events(events=[_finalized_event("evt-shadow")])
+
+    assert fake.posts[0]["json"]["identity_fingerprint"] == "a1b2c3d4e5f60718"
+    assert fake.patches[0]["url"].endswith("/violations/by-event/evt-canonical/media")
 
 
 @pytest.mark.asyncio

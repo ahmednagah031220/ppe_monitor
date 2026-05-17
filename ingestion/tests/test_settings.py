@@ -48,6 +48,24 @@ def test_missing_internal_secret_raises():
     assert "PPE_INTERNAL_API_SECRET" in str(exc.value)
 
 
+def test_short_internal_secret_raises():
+    from config.settings import Settings
+
+    bad = {**_BASE, "ppe_internal_api_secret": "short"}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "PPE_INTERNAL_API_SECRET" in str(exc.value)
+
+
+def test_invalid_log_format_raises():
+    from config.settings import Settings
+
+    bad = {**_BASE, "log_format": "xml"}
+    with pytest.raises(ValidationError) as exc:
+        Settings(**bad, _env_file=None)
+    assert "LOG_FORMAT" in str(exc.value)
+
+
 def test_invalid_video_source_raises():
     from config.settings import Settings
 
@@ -66,13 +84,14 @@ def test_file_source_requires_video_path():
     assert "VIDEO_PATH" in str(exc.value)
 
 
-def test_rtsp_source_requires_url():
+def test_rtsp_source_allows_empty_rtsp_url():
+    """Backend-synced RTSP mode uses per-camera rtsp_url from the API."""
     from config.settings import Settings
 
-    bad = {**_BASE, "video_source": "rtsp", "rtsp_url": ""}
-    with pytest.raises(ValidationError) as exc:
-        Settings(**bad, _env_file=None)
-    assert "RTSP_URL" in str(exc.value)
+    ok = {**_BASE, "video_source": "rtsp", "rtsp_url": ""}
+    settings = Settings(**ok, _env_file=None)
+    assert settings.video_source == "rtsp"
+    assert settings.rtsp_url == ""
 
 
 def test_max_frame_queue_depth_must_be_positive():
@@ -81,7 +100,7 @@ def test_max_frame_queue_depth_must_be_positive():
     bad = {**_BASE, "max_frame_queue_depth": 0}
     with pytest.raises(ValidationError) as exc:
         Settings(**bad, _env_file=None)
-    assert "MAX_FRAME_QUEUE_DEPTH" in str(exc.value)
+    assert "max_frame_queue_depth" in str(exc.value).lower()
 
 
 def test_strict_live_mode_requires_rtsp():

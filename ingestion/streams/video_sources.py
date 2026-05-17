@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from config.settings import settings
-from logging_config import get_logger
+from utils.logger import get_logger
 from streams.rtsp_reader import RTSPReader
 
 FrameCallback = Callable[[np.ndarray, str], Awaitable[None]]
@@ -82,7 +82,7 @@ class OpenCvCaptureSource(VideoSourceInterface):
             else:
                 self.effective_fps = 5
         interval = 1.0 / max(1, self.effective_fps)
-        log.info("opened source=%s native_sampling_fps=%s", self.source_name, self.effective_fps)
+        log.debug("opened source=%s native_sampling_fps=%s", self.source_name, self.effective_fps)
         last_sampled = 0.0
         try:
             while self._running:
@@ -103,7 +103,7 @@ class OpenCvCaptureSource(VideoSourceInterface):
                 await asyncio.sleep(0)
         finally:
             cap.release()
-            log.info("stopped source=%s", self.source_name)
+            log.debug("stopped source=%s", self.source_name)
 
 
 class VideoFileSource(OpenCvCaptureSource):

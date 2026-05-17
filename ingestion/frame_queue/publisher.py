@@ -10,7 +10,7 @@ import uuid
 import redis.asyncio as aioredis
 
 from config.settings import settings
-from logging_config import get_logger
+from utils.logger import get_logger
 
 log = get_logger("ingestion.queue")
 
@@ -27,7 +27,7 @@ class FrameQueue:
             decode_responses=False,
         )
         await self._redis.ping()
-        log.info("redis connected host=%s port=%s", settings.redis_host, settings.redis_port)
+        log.debug("redis connected host=%s port=%s", settings.redis_host, settings.redis_port)
 
     async def disconnect(self) -> None:
         if self._redis:

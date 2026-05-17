@@ -10,9 +10,12 @@ Starts two concurrent async services:
 import asyncio
 import signal
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
-load_dotenv()
+
+_INGESTION_ROOT = Path(__file__).resolve().parent
+load_dotenv(_INGESTION_ROOT / ".env")
 
 from workers.stream_manager import StreamManager
 from workers.inference_worker import InferenceWorker

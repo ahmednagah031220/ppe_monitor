@@ -7,7 +7,7 @@ import numpy as np
 from config.models import Camera
 from config.settings import backend_auth_headers, settings
 from frame_queue.publisher import frame_queue
-from logging_config import get_logger
+from utils.logger import get_logger
 from streams.rtsp_reader import encode_frame_jpeg
 from streams.video_sources import (
     RTSPStreamSource,
@@ -29,6 +29,7 @@ class StreamManager:
         # Global YOLO floor used when a camera does not override
         # `detection_confidence`. Refreshed on the same cadence as cameras.
         self._global_confidence_min: float | None = None
+        self._last_rtsp_camera_ids_sig: str | None = None
 
     async def start(self) -> None:
         await frame_queue.connect()
@@ -140,6 +141,8 @@ class StreamManager:
             if not camera_row.get("zone_id"):
                 continue
             zone = zones.get(camera_row.get("zone_id"), {})
+            if zone and zone.get("is_active") is False:
+                continue
             cameras.append(Camera(
                 id=camera_row["id"],
                 name=camera_row["name"],
@@ -150,7 +153,10 @@ class StreamManager:
                 required_ppe=zone.get("required_ppe", default_required_ppe),
                 status=camera_row.get("status", "active"),
             ))
-        log.info("synced %s active camera(s) from backend", len(cameras))
+        sig = ",".join(sorted(c.id for c in cameras))
+        if sig != self._last_rtsp_camera_ids_sig:
+            self._last_rtsp_camera_ids_sig = sig
+            log.info("synced %s active camera(s) from backend", len(cameras))
         return cameras
 
     async def _start_non_rtsp_source(self) -> None:

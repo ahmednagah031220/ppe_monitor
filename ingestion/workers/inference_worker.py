@@ -16,7 +16,9 @@ row is created exactly once and updated exactly once with media URLs.
 import asyncio
 import base64
 import json
+import logging
 import time
+import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
 
@@ -24,9 +26,13 @@ import httpx
 
 from config.settings import backend_auth_headers, settings
 from frame_queue.publisher import frame_queue
-from logging_config import get_logger
+from utils.logger import get_logger, log_with_fields
 
 log = get_logger("ingestion.worker")
+
+
+def _backend_headers() -> dict[str, str]:
+    return {**backend_auth_headers(), "X-Request-Id": str(uuid.uuid4())}
 
 PPE_NORMALIZATION_MAP = {
     "no_helmet": "helmet",
@@ -50,6 +56,7 @@ def normalize_ppe_label(value: str) -> str | None:
 
 # Bound the dedup cache so a long-running process doesn't accumulate ids forever.
 REPORTED_EVENT_CACHE_MAX = 4096
+SHADOW_EVENT_MAP_MAX = 8192
 
 
 class InferenceWorker:
@@ -69,7 +76,16 @@ class InferenceWorker:
         # event_id -> seen_at; tracks events whose media PATCH has succeeded so
         # the inference replay window doesn't re-PATCH the same row.
         self._patched_event_ids: "OrderedDict[str, float]" = OrderedDict()
+        self._shadow_to_canonical_event_id: "OrderedDict[str, str]" = OrderedDict()
         self._latency_ewma_ms: float | None = None
+
+    def _canonical_event_id(self, event_id: str) -> str:
+        return self._shadow_to_canonical_event_id.get(event_id, event_id)
+
+    def _remember_shadow_event(self, shadow_id: str, canonical_id: str) -> None:
+        self._shadow_to_canonical_event_id[shadow_id] = canonical_id
+        while len(self._shadow_to_canonical_event_id) > SHADOW_EVENT_MAP_MAX:
+            self._shadow_to_canonical_event_id.popitem(last=False)
 
     async def start(self) -> None:
         self._running = True
@@ -147,6 +163,7 @@ class InferenceWorker:
                 timestamp=timestamp,
                 required_ppe=required_ppe,
                 detection_confidence=detection_confidence,
+                zone_id=zone_id,
             )
         except Exception as e:
             log.warning("inference call failed for job %s: %s", job_id[:8], e)
@@ -188,68 +205,97 @@ class InferenceWorker:
         zone_id: str | None,
         events: list[dict],
     ) -> None:
-        """POST one violation per newly-opened event with the trigger snapshot.
-
-        The inference service guarantees ``snapshot_url`` is non-null for
-        anything in ``started_events``; we still defend against malformed
-        replies so the realtime invariant cannot be violated by a misbehaving
-        upstream.
-        """
-        headers = backend_auth_headers()
+        """Forward delta_missing_ppe to backend (one POST per type, idempotent)."""
+        headers = _backend_headers()
 
         for event in events:
             event_id = str(event.get("id", "")).strip()
+            session_id = str(event.get("session_id", "")).strip()
             snapshot_url = (event.get("snapshot_url") or "").strip()
-            if not event_id or not snapshot_url:
-                continue
-            if not self._reserve_post(event_id):
+            if not event_id or not session_id or not snapshot_url:
                 continue
 
-            missing: set[str] = set()
-            for label in event.get("missing_ppe", []) or []:
+            delta_raw = event.get("delta_missing_ppe")
+            if not isinstance(delta_raw, list) or len(delta_raw) == 0:
+                continue
+
+            track_id = str(event.get("track_id", "")).strip()
+            fp = str(event.get("identity_fingerprint") or "").strip().lower()
+
+            for label in delta_raw:
                 normalized = normalize_ppe_label(str(label))
-                if normalized:
-                    missing.add(normalized)
-            if not missing:
-                self._posted_event_ids.pop(event_id, None)
-                continue
+                if not normalized:
+                    continue
 
-            payload = {
-                "event_id": event_id,
-                "camera_id": camera_id,
-                "zone_id": zone_id,
-                "missing_ppe": sorted(missing),
-                "snapshot_url": snapshot_url,
-                "confidence": round(float(event.get("confidence", 0) or 0), 3),
-                "detected_at": event.get("started_at"),
-            }
-            try:
-                async with httpx.AsyncClient(
-                    timeout=settings.backend_report_timeout_sec
-                ) as client:
-                    resp = await client.post(
-                        f"{settings.backend_url}/violations",
-                        json=payload,
-                        headers=headers,
-                    )
-                    if resp.status_code in (200, 201):
-                        log.info(
-                            "started event %s reported track=%s missing=%s",
-                            event_id[:8],
-                            event.get("track_id"),
-                            sorted(missing),
+                dedupe_key = f"{event_id}:{session_id}:{normalized}"
+                if not self._reserve_post(dedupe_key):
+                    continue
+
+                payload = {
+                    "event_id": event_id,
+                    "session_id": session_id,
+                    "camera_id": camera_id,
+                    "track_id": track_id or None,
+                    "delta_missing_ppe": [normalized],
+                    "snapshot_url": snapshot_url,
+                    "confidence": round(float(event.get("confidence", 0) or 0), 3),
+                    "detected_at": event.get("started_at"),
+                }
+                if len(fp) == 16 and all(c in "0123456789abcdef" for c in fp):
+                    payload["identity_fingerprint"] = fp
+
+                try:
+                    async with httpx.AsyncClient(
+                        timeout=settings.backend_report_timeout_sec
+                    ) as client:
+                        resp = await client.post(
+                            f"{settings.backend_url}/violations",
+                            json=payload,
+                            headers=headers,
                         )
-                    else:
-                        self._posted_event_ids.pop(event_id, None)
-                        log.warning(
-                            "backend rejected start event %s [%s]: %s",
-                            event_id[:8],
-                            resp.status_code,
-                            resp.text,
-                        )
-            except Exception as e:
-                self._posted_event_ids.pop(event_id, None)
-                log.warning("failed to post start event %s: %s", event_id[:8], e)
+                        if resp.status_code == 200:
+                            body = resp.json()
+                            if isinstance(body, dict) and body.get("deduplicated"):
+                                canon = body.get("canonical_event_id")
+                                if isinstance(canon, str) and canon.strip():
+                                    self._remember_shadow_event(event_id, canon.strip())
+                                if settings.ingestion_log_backend_dedupe:
+                                    log_with_fields(
+                                        log,
+                                        logging.INFO,
+                                        "ingestion_backend_violation_dedupe",
+                                        {
+                                            "dedupe_key": dedupe_key,
+                                            "session_id": body.get("session_id"),
+                                            "camera_id": camera_id,
+                                            "zone_id": zone_id,
+                                        },
+                                    )
+                            else:
+                                self._posted_event_ids.pop(dedupe_key, None)
+                                log.warning(
+                                    "backend unexpected 200 for %s: %s",
+                                    dedupe_key,
+                                    body,
+                                )
+                        elif resp.status_code == 201:
+                            log.debug(
+                                "reported %s session=%s type=%s",
+                                event_id[:8],
+                                session_id[:8],
+                                normalized,
+                            )
+                        else:
+                            self._posted_event_ids.pop(dedupe_key, None)
+                            log.warning(
+                                "backend rejected %s [%s]: %s",
+                                dedupe_key,
+                                resp.status_code,
+                                resp.text,
+                            )
+                except Exception as e:
+                    self._posted_event_ids.pop(dedupe_key, None)
+                    log.warning("failed to post %s: %s", dedupe_key, e)
 
     # ── Inference API call ────────────────────────────────────────────────────
     async def _call_inference(
@@ -259,12 +305,15 @@ class InferenceWorker:
         timestamp: str,
         required_ppe: list[str],
         detection_confidence: float | None = None,
+        zone_id: str | None = None,
     ) -> dict:
         data = {
             "camera_id": camera_id,
             "timestamp": timestamp,
             "required_ppe": ",".join(required_ppe),
         }
+        if zone_id:
+            data["zone_id"] = zone_id
         if detection_confidence is not None:
             data["confidence_threshold"] = str(detection_confidence)
         async with httpx.AsyncClient(timeout=settings.inference_request_timeout_sec) as client:
@@ -286,13 +335,14 @@ class InferenceWorker:
         ``thumbnail_url`` that have been produced. We dedupe by ``event_id``
         and skip a second PATCH attempt unless the previous one failed.
         """
-        headers = backend_auth_headers()
+        headers = _backend_headers()
 
         for event in events:
             event_id = str(event.get("id", "")).strip()
             if not event_id:
                 continue
-            if event_id in self._patched_event_ids:
+            canonical = self._canonical_event_id(event_id)
+            if canonical in self._patched_event_ids:
                 continue
 
             video_url = event.get("video_url") or None
@@ -315,12 +365,12 @@ class InferenceWorker:
                 ) as client:
                     resp = await client.patch(
                         f"{settings.backend_url}/violations/by-event/"
-                        f"{event_id}/media",
+                        f"{canonical}/media",
                         json=patch_body,
                         headers=headers,
                     )
                     if resp.status_code in (200, 204):
-                        self._mark_patched(event_id)
+                        self._mark_patched(canonical)
                         log.info(
                             "event %s media patched video=%s thumb=%s",
                             event_id[:8],
@@ -331,8 +381,8 @@ class InferenceWorker:
                         # Row not yet created (e.g. ingestion crashed mid-flow).
                         # Mark patched so we stop retrying — the snapshot row is
                         # the source of truth and a missing one is its problem.
-                        self._mark_patched(event_id)
-                        log.warning("event %s media PATCH 404 (no row); giving up", event_id[:8])
+                        self._mark_patched(canonical)
+                        log.warning("event %s media PATCH 404 (no row); giving up", canonical[:8])
                     else:
                         log.warning(
                             "backend rejected media patch %s [%s]: %s",
@@ -343,16 +393,11 @@ class InferenceWorker:
             except Exception as e:
                 log.warning("media patch failed for %s: %s", event_id[:8], e)
 
-    def _reserve_post(self, event_id: str) -> bool:
-        """Atomically claim an event id for the start-time POST.
-
-        Returns ``True`` if this caller is the first to see ``event_id`` and
-        should proceed. Cache is bounded so a long-running process doesn't
-        accumulate ids.
-        """
-        if event_id in self._posted_event_ids:
+    def _reserve_post(self, dedupe_key: str) -> bool:
+        """Atomically claim a dedupe key for the start-time POST."""
+        if dedupe_key in self._posted_event_ids:
             return False
-        self._posted_event_ids[event_id] = time.monotonic()
+        self._posted_event_ids[dedupe_key] = time.monotonic()
         while len(self._posted_event_ids) > REPORTED_EVENT_CACHE_MAX:
             self._posted_event_ids.popitem(last=False)
         return True

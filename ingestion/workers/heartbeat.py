@@ -3,7 +3,7 @@ import asyncio
 import httpx
 
 from config.settings import backend_auth_headers, settings
-from logging_config import get_logger
+from utils.logger import get_logger
 
 log = get_logger("ingestion.heartbeat")
 
