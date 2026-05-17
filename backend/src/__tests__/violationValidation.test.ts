@@ -67,6 +67,33 @@ describe('validateCreateViolation', () => {
     expect(result.status).toBeUndefined()
   })
 
+  it('accepts delta_missing_ppe with track_id and session_id', () => {
+    const result = run(validateCreateViolation, {
+      delta_missing_ppe: ['vest'],
+      track_id: 'trk_1',
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      snapshot_url: 'http://x/y.jpg',
+      event_id: 'evt-aaa',
+    })
+    expect(result.nextCalled).toBe(true)
+  })
+
+  it('requires track_id and session_id when delta_missing_ppe is set', () => {
+    expect(
+      run(validateCreateViolation, {
+        delta_missing_ppe: ['vest'],
+        snapshot_url: 'http://x/y.jpg',
+      }).status,
+    ).toBe(400)
+    expect(
+      run(validateCreateViolation, {
+        delta_missing_ppe: ['vest'],
+        track_id: 'trk_1',
+        snapshot_url: 'http://x/y.jpg',
+      }).status,
+    ).toBe(400)
+  })
+
   it('rejects empty event_id when present', () => {
     const result = run(validateCreateViolation, {
       missing_ppe: ['helmet'],
@@ -76,13 +103,22 @@ describe('validateCreateViolation', () => {
     expect(result.status).toBe(400)
   })
 
-  it('accepts when event_id is null', () => {
+  it('accepts optional identity_fingerprint hex', () => {
     const result = run(validateCreateViolation, {
       missing_ppe: ['helmet'],
       snapshot_url: 'http://x/y.jpg',
-      event_id: null,
+      identity_fingerprint: 'a1b2c3d4e5f60718',
     })
     expect(result.nextCalled).toBe(true)
+  })
+
+  it('rejects invalid identity_fingerprint length', () => {
+    const result = run(validateCreateViolation, {
+      missing_ppe: ['helmet'],
+      snapshot_url: 'http://x/y.jpg',
+      identity_fingerprint: 'abc',
+    })
+    expect(result.status).toBe(400)
   })
 })
 
