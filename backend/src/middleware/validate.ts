@@ -188,17 +188,39 @@ function validateZoneBody(requireName: boolean): Validator {
 const validateCreateViolationBody: Validator = (body) => {
   const obj = asRecord(body)
   if (!obj) return fail('Body must be a JSON object')
-  if (!Array.isArray(obj.missing_ppe) || obj.missing_ppe.length === 0) {
-    return fail('missing_ppe must be a non-empty array')
+  const hasDelta = Array.isArray(obj.delta_missing_ppe) && obj.delta_missing_ppe.length > 0
+  const hasMissing = Array.isArray(obj.missing_ppe) && obj.missing_ppe.length > 0
+  if (!hasDelta && !hasMissing) {
+    return fail('missing_ppe or delta_missing_ppe must be a non-empty array')
   }
-  const invalid = obj.missing_ppe.some((item) => typeof item !== 'string' || !VALID_PPE.has(item.toLowerCase()))
+  const ppeList = hasDelta ? obj.delta_missing_ppe : obj.missing_ppe
+  const invalid = (ppeList as unknown[]).some(
+    (item) => typeof item !== 'string' || !VALID_PPE.has(item.toLowerCase()),
+  )
   if (invalid) return fail('missing_ppe contains unsupported PPE values')
+  if (hasDelta) {
+    if (!isNonEmptyString(obj.track_id)) {
+      return fail('track_id is required when delta_missing_ppe is provided')
+    }
+    if (!isNonEmptyString(obj.session_id)) {
+      return fail('session_id is required when delta_missing_ppe is provided')
+    }
+    if (!isNonEmptyString(obj.event_id)) {
+      return fail('event_id is required when delta_missing_ppe is provided')
+    }
+  }
   if (!isNonEmptyString(obj.snapshot_url)) {
     return fail('snapshot_url is required and must be a non-empty string')
   }
   if (typeof obj.event_id !== 'undefined' && obj.event_id !== null) {
     if (!isNonEmptyString(obj.event_id)) {
       return fail('event_id must be a non-empty string when provided')
+    }
+  }
+  if (typeof obj.identity_fingerprint !== 'undefined' && obj.identity_fingerprint !== null) {
+    const fp = String(obj.identity_fingerprint).trim()
+    if (!/^[0-9a-fA-F]{16}$/.test(fp)) {
+      return fail('identity_fingerprint must be a 16-character hex string when provided')
     }
   }
   return ok()

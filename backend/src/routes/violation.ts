@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express'
 import {
   authenticate,
   authorize,
+  authorizeViolationResolver,
   requireInternalApiSecret,
 } from '../middleware/auth.js'
 import {
@@ -61,9 +62,17 @@ const router = Router()
  *               detected_at:
  *                 type: string
  *                 format: date-time
+ *               event_id:
+ *                 type: string
+ *                 description: Inference event id (idempotent upsert on conflict)
+ *               identity_fingerprint:
+ *                 type: string
+ *                 description: 16-char hex (64-bit) person-crop fingerprint for dedupe when zone_id is set
  *     responses:
  *       201:
- *         description: Violation created successfully
+ *         description: New violation row created (body is the violation DTO)
+ *       200:
+ *         description: Deduplicated — same zone/recent window/similar fingerprint; body includes canonical_event_id
  *       400:
  *         description: Bad request
  */
@@ -137,7 +146,7 @@ router.get('/', authenticate, getViolations)
 router.patch(
   '/',
   authenticate,
-  authorize('admin', 'supervisor'),
+  authorizeViolationResolver,
   validateBulkReviewViolations,
   bulkReviewViolations,
 )
@@ -251,7 +260,7 @@ router.patch(
 router.patch(
   '/:id/review',
   authenticate,
-  authorize('admin', 'supervisor'),
+  authorizeViolationResolver,
   validateReviewViolation,
   updateViolation,
 )

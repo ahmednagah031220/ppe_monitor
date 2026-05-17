@@ -1,4 +1,5 @@
 import './config/validateEnv.js'
+import { logStructured } from './lib/logger.js'
 import express, { Request, Response } from 'express'
 import { createServer } from 'node:http'
 import cookieParser from 'cookie-parser'
@@ -16,6 +17,12 @@ import swaggerUi from 'swagger-ui-express'
 import swaggerJsdoc from 'swagger-jsdoc'
 import { initializeRealtime } from './realtime/ws.js'
 import { startSnapshotRetentionJob } from './jobs/snapshotRetention.js'
+import { requestIdMiddleware } from './middleware/requestId.js'
+import {
+  backfillZoneDedupeGroupKeys,
+  expireSessionsInInactiveZones,
+  syncZoneActiveFromCameras,
+} from './services/zoneLifecycle.js'
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim()
@@ -68,9 +75,10 @@ app.use(
     origin: corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
   }),
 )
+app.use(requestIdMiddleware)
 app.use(express.json())
 app.use(cookieParser())
 
@@ -83,9 +91,13 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     } finally {
       client.release()
     }
-    res.json({ ok: true })
+    res.json({
+      ok: true,
+      service: 'ppe-backend',
+      uptime_sec: Math.round(process.uptime()),
+    })
   } catch {
-    res.status(503).json({ ok: false })
+    res.status(503).json({ ok: false, service: 'ppe-backend' })
   }
 })
 
@@ -109,24 +121,39 @@ async function bootstrap(): Promise<void> {
   try {
     const client = await pool.connect()
     client.release()
-    console.log('Database connected successfully')
+    logStructured('info', 'database_connected')
 
     await runMigrations()
-    console.log('Database migrations up to date')
+    logStructured('info', 'migrations_complete')
+
+    const backfilled = await backfillZoneDedupeGroupKeys(pool)
+    if (backfilled > 0) {
+      logStructured('info', 'zone_dedupe_group_backfill', { count: backfilled })
+    }
+    const zoneSync = await syncZoneActiveFromCameras(pool)
+    if (zoneSync.activated.length > 0 || zoneSync.deactivated.length > 0) {
+      logStructured('info', 'zone_lifecycle_sync', zoneSync)
+    }
+    const expiredInactive = await expireSessionsInInactiveZones(pool)
+    if (expiredInactive > 0) {
+      logStructured('info', 'violation_sessions_expired_inactive_zones', { count: expiredInactive })
+    }
 
     initializeRealtime(server)
     startSnapshotRetentionJob()
     server.listen(port, '0.0.0.0', () => {
-      console.log(`Server is running on http://0.0.0.0:${port}`)
+      logStructured('info', 'server_listen', { port, bind: '0.0.0.0' })
     })
   } catch (err) {
-    console.error('Failed to start server:', err)
+    logStructured('error', 'bootstrap_failed', {
+      err: err instanceof Error ? err.message : String(err),
+    })
     const errText = err instanceof Error ? `${err.message} ${String(err)}` : String(err)
     const hint = /timeout|ECHECKOUTTIMEOUT|ECONNREFUSED|ENOTFOUND|network|SSL/i.test(errText)
     if (hint) {
-      console.error(
-        'Database connection failed: use Supabase → Project Settings → Database and copy the URI or Session pooler fields for this project (host and postgres.<project_ref> user are project-specific). Ensure the project is not paused.',
-      )
+      logStructured('error', 'database_connection_hint', {
+        hint: 'check Supabase project settings, pooler host, and paused project state',
+      })
     }
     process.exit(1)
   }

@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import { Request, Response, NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 
+import { canResolveViolations } from '../lib/violationAuth.js'
+
 export interface JwtPayload {
   id: string
   email: string
@@ -128,4 +130,19 @@ export function authorize(...roles: string[]) {
     }
     next()
   }
+}
+
+/** Manual violation resolution: administrators and supervisors (advisors) only. */
+export function authorizeViolationResolver(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Unauthorized' })
+    return
+  }
+  if (!canResolveViolations(req.user.role)) {
+    res.status(403).json({
+      error: 'Only administrators or supervisors may resolve violations',
+    })
+    return
+  }
+  next()
 }
