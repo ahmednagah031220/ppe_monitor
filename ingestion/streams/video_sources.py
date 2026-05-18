@@ -9,7 +9,7 @@ import numpy as np
 
 from config.settings import settings
 from utils.logger import get_logger
-from streams.rtsp_reader import RTSPReader
+from streams.rtsp_reader import ConnectionHealthCallback, RTSPReader
 
 FrameCallback = Callable[[np.ndarray, str], Awaitable[None]]
 
@@ -27,12 +27,20 @@ class VideoSourceInterface(ABC):
 
 
 class RTSPStreamSource(VideoSourceInterface):
-    def __init__(self, camera_id: str, rtsp_url: str, fps: int | None, on_frame: FrameCallback):
+    def __init__(
+        self,
+        camera_id: str,
+        rtsp_url: str,
+        fps: int | None,
+        on_frame: FrameCallback,
+        on_health: ConnectionHealthCallback | None = None,
+    ):
         self._reader = RTSPReader(
             camera_id=camera_id,
             rtsp_url=rtsp_url,
             fps=fps,
             on_frame=on_frame,
+            on_health=on_health,
         )
 
     async def start(self) -> None:
