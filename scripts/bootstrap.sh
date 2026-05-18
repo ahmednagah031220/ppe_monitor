@@ -23,10 +23,17 @@ echo "[bootstrap] ingestion virtualenv..."
   .venv/bin/pip install -r requirements.txt
 )
 
+# shellcheck source=scripts/lib/merge_env_from_example.sh
+source "${ROOT_DIR}/scripts/lib/merge_env_from_example.sh"
+
 for service in backend frontend ingestion inference; do
-  if [[ ! -f "${ROOT_DIR}/${service}/.env" && -f "${ROOT_DIR}/${service}/.env.example" ]]; then
-    cp "${ROOT_DIR}/${service}/.env.example" "${ROOT_DIR}/${service}/.env"
+  example="${ROOT_DIR}/${service}/.env.example"
+  target="${ROOT_DIR}/${service}/.env"
+  if [[ ! -f "${target}" && -f "${example}" ]]; then
+    cp "${example}" "${target}"
     echo "[bootstrap] created ${service}/.env from example"
+  elif [[ -f "${target}" && -f "${example}" ]]; then
+    merge_env_from_example "${target}" "${example}"
   fi
 done
 

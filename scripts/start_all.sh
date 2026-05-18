@@ -81,6 +81,10 @@ PY
   ensure_env_file "${ROOT_DIR}/ingestion/.env" "${ROOT_DIR}/ingestion/.env.example"
   ensure_env_file "${ROOT_DIR}/inference/.env" "${ROOT_DIR}/inference/.env.example"
 
+  # shellcheck source=scripts/lib/merge_env_from_example.sh
+  source "${ROOT_DIR}/scripts/lib/merge_env_from_example.sh"
+  merge_env_from_example "${ROOT_DIR}/ingestion/.env" "${ROOT_DIR}/ingestion/.env.example"
+
   [[ -d "${ROOT_DIR}/backend/node_modules" ]] || { echo "[error] run scripts/bootstrap.sh first (backend deps missing)"; exit 1; }
   [[ -x "${ROOT_DIR}/ingestion/.venv/bin/python" ]] || { echo "[error] run scripts/bootstrap.sh first (ingestion venv missing)"; exit 1; }
   [[ -x "${ROOT_DIR}/inference/.venv/bin/python" ]] || { echo "[error] run scripts/bootstrap.sh first (inference venv missing)"; exit 1; }

@@ -119,3 +119,65 @@ def test_throttle_max_must_be_at_least_min():
     with pytest.raises(ValidationError) as exc:
         Settings(**bad, _env_file=None)
     assert "ADAPTIVE_THROTTLE_MAX_FPS" in str(exc.value)
+
+
+def test_connectivity_defaults_when_omitted():
+    from config.settings import Settings
+
+    s = Settings(**_BASE, _env_file=None)
+    assert s.rtsp_probe_timeout_sec == 10.0
+    assert s.rtsp_frame_timeout_sec == 30.0
+    assert s.rtsp_reconnect_max_delay_sec == 60
+    assert s.connection_report_debounce_sec == 5.0
+    assert s.worker_idle_poll_sec == 2
+
+
+def test_connectivity_invalid_strings_use_defaults():
+    from config.settings import Settings
+
+    s = Settings(
+        **_BASE,
+        rtsp_probe_timeout_sec="not-a-number",
+        rtsp_frame_timeout_sec="",
+        connection_report_debounce_sec="???",
+        worker_idle_poll_sec="bad",
+        rtsp_reconnect_max_delay_sec="nope",
+        _env_file=None,
+    )
+    assert s.rtsp_probe_timeout_sec == 10.0
+    assert s.rtsp_frame_timeout_sec == 30.0
+    assert s.connection_report_debounce_sec == 5.0
+    assert s.worker_idle_poll_sec == 2
+    assert s.rtsp_reconnect_max_delay_sec == 60
+
+
+def test_connectivity_custom_overrides():
+    from config.settings import Settings
+
+    s = Settings(
+        **_BASE,
+        rtsp_probe_timeout_sec="12.5",
+        rtsp_frame_timeout_sec="45",
+        connection_report_debounce_sec="3",
+        worker_idle_poll_sec="7",
+        rtsp_reconnect_max_delay_sec="90",
+        _env_file=None,
+    )
+    assert s.rtsp_probe_timeout_sec == 12.5
+    assert s.rtsp_frame_timeout_sec == 45.0
+    assert s.connection_report_debounce_sec == 3.0
+    assert s.worker_idle_poll_sec == 7
+    assert s.rtsp_reconnect_max_delay_sec == 90
+
+
+def test_connectivity_values_clamped_to_bounds():
+    from config.settings import Settings
+
+    s = Settings(
+        **_BASE,
+        rtsp_probe_timeout_sec="9999",
+        worker_idle_poll_sec="0",
+        _env_file=None,
+    )
+    assert s.rtsp_probe_timeout_sec == 120.0
+    assert s.worker_idle_poll_sec == 1

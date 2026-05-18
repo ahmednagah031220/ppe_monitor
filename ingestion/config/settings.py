@@ -1,5 +1,59 @@
+import logging
+
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Defaults when env is missing or unparsable (see ingestion/.env.example).
+_DEFAULT_RTSP_PROBE_TIMEOUT_SEC = 10.0
+_DEFAULT_RTSP_FRAME_TIMEOUT_SEC = 30.0
+_DEFAULT_RTSP_RECONNECT_MAX_DELAY_SEC = 60
+_DEFAULT_CONNECTION_REPORT_DEBOUNCE_SEC = 5.0
+_DEFAULT_WORKER_IDLE_POLL_SEC = 2
+
+
+def _coerce_bounded_float(
+    value: object,
+    *,
+    default: float,
+    min_value: float,
+    max_value: float,
+) -> float:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return default
+        try:
+            parsed = float(stripped)
+        except ValueError:
+            return default
+    elif isinstance(value, (int, float)):
+        parsed = float(value)
+    else:
+        return default
+    if parsed != parsed:  # NaN
+        return default
+    return max(min_value, min(max_value, parsed))
+
+
+def _coerce_bounded_int(
+    value: object,
+    *,
+    default: int,
+    min_value: int,
+    max_value: int,
+) -> int:
+    return int(
+        round(
+            _coerce_bounded_float(
+                value,
+                default=float(default),
+                min_value=float(min_value),
+                max_value=float(max_value),
+            )
+        )
+    )
 
 
 class Settings(BaseSettings):
@@ -40,8 +94,33 @@ class Settings(BaseSettings):
     # Observability (optional)
     ingestion_log_backend_dedupe: bool = Field(default=False)
 
-    # RTSP
+    # RTSP connectivity & pipeline idle (optional env — defaults in _DEFAULT_* above)
     rtsp_reconnect_delay: int = Field(..., ge=1, le=3600)
+    rtsp_reconnect_max_delay_sec: int = Field(
+        default=_DEFAULT_RTSP_RECONNECT_MAX_DELAY_SEC,
+        ge=1,
+        le=3600,
+    )
+    rtsp_probe_timeout_sec: float = Field(
+        default=_DEFAULT_RTSP_PROBE_TIMEOUT_SEC,
+        ge=1.0,
+        le=120.0,
+    )
+    rtsp_frame_timeout_sec: float = Field(
+        default=_DEFAULT_RTSP_FRAME_TIMEOUT_SEC,
+        ge=2.0,
+        le=300.0,
+    )
+    connection_report_debounce_sec: float = Field(
+        default=_DEFAULT_CONNECTION_REPORT_DEBOUNCE_SEC,
+        ge=0.5,
+        le=60.0,
+    )
+    worker_idle_poll_sec: int = Field(
+        default=_DEFAULT_WORKER_IDLE_POLL_SEC,
+        ge=1,
+        le=120,
+    )
     # Unified video source mode: rtsp | file | webcam
     video_source: str = Field(default="rtsp", max_length=16)
     video_path: str = ""
@@ -50,6 +129,56 @@ class Settings(BaseSettings):
     video_camera_id: str = "11111111-1111-4111-8111-111111111111"
     video_zone_id: str | None = None
     strict_live_mode: bool = False
+
+    @field_validator("rtsp_probe_timeout_sec", mode="before")
+    @classmethod
+    def _coerce_rtsp_probe_timeout(cls, v: object) -> float:
+        return _coerce_bounded_float(
+            v,
+            default=_DEFAULT_RTSP_PROBE_TIMEOUT_SEC,
+            min_value=1.0,
+            max_value=120.0,
+        )
+
+    @field_validator("rtsp_frame_timeout_sec", mode="before")
+    @classmethod
+    def _coerce_rtsp_frame_timeout(cls, v: object) -> float:
+        return _coerce_bounded_float(
+            v,
+            default=_DEFAULT_RTSP_FRAME_TIMEOUT_SEC,
+            min_value=2.0,
+            max_value=300.0,
+        )
+
+    @field_validator("connection_report_debounce_sec", mode="before")
+    @classmethod
+    def _coerce_connection_report_debounce(cls, v: object) -> float:
+        return _coerce_bounded_float(
+            v,
+            default=_DEFAULT_CONNECTION_REPORT_DEBOUNCE_SEC,
+            min_value=0.5,
+            max_value=60.0,
+        )
+
+    @field_validator("rtsp_reconnect_max_delay_sec", mode="before")
+    @classmethod
+    def _coerce_rtsp_reconnect_max_delay(cls, v: object) -> int:
+        return _coerce_bounded_int(
+            v,
+            default=_DEFAULT_RTSP_RECONNECT_MAX_DELAY_SEC,
+            min_value=1,
+            max_value=3600,
+        )
+
+    @field_validator("worker_idle_poll_sec", mode="before")
+    @classmethod
+    def _coerce_worker_idle_poll(cls, v: object) -> int:
+        return _coerce_bounded_int(
+            v,
+            default=_DEFAULT_WORKER_IDLE_POLL_SEC,
+            min_value=1,
+            max_value=120,
+        )
 
     @field_validator("ingestion_log_backend_dedupe", mode="before")
     @classmethod
@@ -89,6 +218,21 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def log_connectivity_config(log: logging.Logger) -> None:
+    """Log effective RTSP / idle tuning at startup (no secrets)."""
+    log.info(
+        "connectivity config: rtsp_probe_timeout_sec=%.1f rtsp_frame_timeout_sec=%.1f "
+        "rtsp_reconnect_max_delay_sec=%s connection_report_debounce_sec=%.1f "
+        "worker_idle_poll_sec=%s rtsp_reconnect_delay_sec=%s",
+        settings.rtsp_probe_timeout_sec,
+        settings.rtsp_frame_timeout_sec,
+        settings.rtsp_reconnect_max_delay_sec,
+        settings.connection_report_debounce_sec,
+        settings.worker_idle_poll_sec,
+        settings.rtsp_reconnect_delay,
+    )
 
 
 def backend_auth_headers() -> dict[str, str]:
