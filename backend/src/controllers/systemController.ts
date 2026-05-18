@@ -64,7 +64,12 @@ export const getSystemStatus = async (_req: Request, res: Response): Promise<voi
   try {
     const [inferenceOk, dbState] = await Promise.all([
       inferenceHealthOk(),
-      pool.query<{ ingestion_ok: boolean; active_count: number }>(
+      pool.query<{
+        ingestion_ok: boolean
+        active_count: number
+        connected_count: number
+        pipeline_idle: boolean
+      }>(
         `
         SELECT
           EXISTS(
@@ -78,19 +83,38 @@ export const getSystemStatus = async (_req: Request, res: Response): Promise<voi
             FROM camera
             WHERE status = 'active'
               AND zone_id IS NOT NULL
-          ) AS active_count
+          ) AS active_count,
+          (
+            SELECT COUNT(*)::int
+            FROM camera
+            WHERE status = 'active'
+              AND zone_id IS NOT NULL
+              AND connection_status = 'connected'
+          ) AS connected_count,
+          COALESCE(
+            (
+              SELECT (meta->>'pipeline_idle')::boolean
+              FROM service_heartbeat
+              WHERE service_name = 'ingestion'
+              ORDER BY last_seen DESC
+              LIMIT 1
+            ),
+            false
+          ) AS pipeline_idle
         `,
         [String(HEARTBEAT_STALE_SECONDS)],
       ),
     ])
     const activeCount = Number(dbState.rows[0]?.active_count ?? 0)
+    const connectedCount = Number(dbState.rows[0]?.connected_count ?? 0)
+    const pipelineIdle = Boolean(dbState.rows[0]?.pipeline_idle)
     const ingestionOk = Boolean(dbState.rows[0]?.ingestion_ok)
     res.json({
       db: { ok: true },
       inference: { ok: inferenceOk },
-      ingestion: { ok: ingestionOk },
-      cameras: { active_count: activeCount },
-      live_pipeline_ok: inferenceOk && ingestionOk && activeCount > 0,
+      ingestion: { ok: ingestionOk, pipeline_idle: pipelineIdle },
+      cameras: { active_count: activeCount, connected_count: connectedCount },
+      live_pipeline_ok: inferenceOk && ingestionOk && connectedCount > 0 && !pipelineIdle,
       violation_dedupe: {
         window_sec: violationDedupeWindowSec(),
         hamming_max: violationDedupeHammingMax(),
@@ -107,8 +131,8 @@ export const getSystemStatus = async (_req: Request, res: Response): Promise<voi
     res.status(503).json({
       db: { ok: false },
       inference: { ok: false },
-      ingestion: { ok: false },
-      cameras: { active_count: 0 },
+      ingestion: { ok: false, pipeline_idle: true },
+      cameras: { active_count: 0, connected_count: 0 },
       live_pipeline_ok: false,
       violation_dedupe: {
         window_sec: violationDedupeWindowSec(),

@@ -5,6 +5,7 @@ import {
   authorize,
   requireInternalApiSecret,
 } from '../middleware/auth.js'
+import { postCameraConnectionReport } from '../controllers/cameraConnectivityController.js'
 import { getSystemStatus, postServiceHeartbeat } from '../controllers/systemController.js'
 import {
   getConfidenceMin,
@@ -15,6 +16,7 @@ const router = Router()
 
 router.get('/status', authenticate, getSystemStatus)
 router.post('/heartbeat', requireInternalApiSecret, postServiceHeartbeat)
+router.post('/cameras/connection-report', requireInternalApiSecret, postCameraConnectionReport)
 
 // Read is open to JWT users (admins/supervisors) and internal services so the
 // ingestion worker can pull the global threshold via its existing secret.

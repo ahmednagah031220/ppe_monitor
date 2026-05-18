@@ -1,7 +1,17 @@
 import { Request, Response } from 'express'
 import pool from '../config/db.js'
 import type { CameraDto } from '../../../shared/dto.js'
+import { deriveCameraDisplayStatus } from '../services/cameraConnectivity.js'
 import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
+
+function enrichCameraRow(row: CameraDto): CameraDto {
+  const connection = row.connection_status ?? 'unknown'
+  return {
+    ...row,
+    connection_status: connection,
+    display_status: deriveCameraDisplayStatus(row.status, connection),
+  }
+}
 
 async function deactivateCamerasWithoutZone(): Promise<void> {
   await pool.query(
@@ -37,7 +47,7 @@ export const createCamera = async (req: Request, res: Response): Promise<void> =
     )
 
     await syncZoneActiveFromCameras(pool)
-    res.status(201).json(rows[0])
+    res.status(201).json(enrichCameraRow(rows[0]))
   } catch (err: any) {
     if (err.code === '23503') {
       res.status(404).json({ error: 'Zone not found' })
@@ -74,7 +84,7 @@ export const getCameras = async (req: Request, res: Response): Promise<void> => 
       params
     )
 
-    res.json(rows)
+    res.json(rows.map(enrichCameraRow))
   } catch (err: any) {
     res.status(500).json({ error: err.message })
   }
@@ -95,7 +105,7 @@ export const getCamera = async (req: Request, res: Response): Promise<void> => {
       return
     }
 
-    res.json(rows[0])
+    res.json(enrichCameraRow(rows[0]))
   } catch (err: any) {
     res.status(500).json({ error: err.message })
   }
@@ -144,7 +154,7 @@ export const updateCamera = async (req: Request, res: Response): Promise<void> =
     }
 
     await syncZoneActiveFromCameras(pool)
-    res.json(rows[0])
+    res.json(enrichCameraRow(rows[0]))
   } catch (err: any) {
     res.status(500).json({ error: err.message })
   }

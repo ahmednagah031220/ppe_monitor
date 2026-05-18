@@ -52,3 +52,7 @@ export const broadcastViolationCreated = (payload: unknown): void => {
 export const broadcastViolationUpdated = (payload: unknown): void => {
   broadcastViolationEvent('violation.updated', payload)
 }
+
+export const broadcastCameraUpdated = (payload: unknown): void => {
+  broadcastViolationEvent('camera.updated', payload)
+}

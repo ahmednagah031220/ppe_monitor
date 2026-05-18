@@ -30,6 +30,8 @@ function makePool(behaviour: Record<string, unknown>): PoolStub {
             {
               ingestion_ok: behaviour.ingestionFresh ?? false,
               active_count: behaviour.activeCameras ?? 0,
+              connected_count: behaviour.connectedCameras ?? behaviour.activeCameras ?? 0,
+              pipeline_idle: behaviour.pipelineIdle ?? false,
             },
           ],
         }
@@ -65,9 +67,14 @@ describe('systemController.getSystemStatus', () => {
     return import('../controllers/systemController.js')
   }
 
-  it('returns live_pipeline_ok=true when all stages are up and a camera is active', async () => {
+  it('returns live_pipeline_ok=true when all stages are up and a camera is connected', async () => {
     stubInferenceFetch(true)
-    const { getSystemStatus } = await load({ ingestionFresh: true, activeCameras: 1 })
+    const { getSystemStatus } = await load({
+      ingestionFresh: true,
+      activeCameras: 1,
+      connectedCameras: 1,
+      pipelineIdle: false,
+    })
 
     const req = {} as Request
     const res = makeRes()
@@ -77,8 +84,27 @@ describe('systemController.getSystemStatus', () => {
       db: { ok: true },
       inference: { ok: true },
       ingestion: { ok: true },
-      cameras: { active_count: 1 },
+      cameras: { active_count: 1, connected_count: 1 },
       live_pipeline_ok: true,
+    })
+  })
+
+  it('returns live_pipeline_ok=false when pipeline is idle', async () => {
+    stubInferenceFetch(true)
+    const { getSystemStatus } = await load({
+      ingestionFresh: true,
+      activeCameras: 1,
+      connectedCameras: 0,
+      pipelineIdle: true,
+    })
+
+    const req = {} as Request
+    const res = makeRes()
+    await getSystemStatus(req, res as unknown as Response)
+
+    expect(res.body).toMatchObject({
+      live_pipeline_ok: false,
+      ingestion: { pipeline_idle: true },
     })
   })
 
