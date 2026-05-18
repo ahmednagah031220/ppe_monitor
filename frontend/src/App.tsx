@@ -91,9 +91,13 @@ function AuthGuard({ children }: { children: (state: { livePipelineReady: boolea
               {' · '}
               Ingestion heartbeat (last 15s): <strong>{pipelineStatus.ingestion.ok ? 'yes' : 'no'}</strong>
               {' · '}
-              Active cameras assigned to a zone: <strong>{pipelineStatus.cameras.active_count}</strong>
+              Active cameras in a zone: <strong>{pipelineStatus.cameras.active_count}</strong>
+              {' · '}
+              RTSP connected: <strong>{pipelineStatus.cameras.connected_count ?? 0}</strong>
+              {' · '}
+              Pipeline idle: <strong>{pipelineStatus.ingestion.pipeline_idle ? 'yes' : 'no'}</strong>
               {' '}
-              — all three checks must pass for the Live badge. Start Redis, inference (port 8000), and ingestion with the same{' '}
+              — inference, ingestion heartbeat, at least one connected camera, and pipeline not idle are required for Live. Start Redis, inference (port 8000), and ingestion with the same{' '}
               <code style={{ fontSize: 11 }}>PPE_INTERNAL_API_SECRET</code> as the backend; register each RTSP camera under a zone in Settings.
               {pipelineStatus.violation_dedupe ? (
                 <>

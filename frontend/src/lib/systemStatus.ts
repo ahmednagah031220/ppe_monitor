@@ -3,8 +3,8 @@ import { apiRequest } from './api'
 export interface SystemStatus {
   db: { ok: boolean }
   inference: { ok: boolean }
-  ingestion: { ok: boolean }
-  cameras: { active_count: number }
+  ingestion: { ok: boolean; pipeline_idle?: boolean }
+  cameras: { active_count: number; connected_count?: number }
   live_pipeline_ok: boolean
   violation_dedupe?: {
     window_sec: number

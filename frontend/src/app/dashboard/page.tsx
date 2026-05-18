@@ -4,6 +4,7 @@ import { Badge, Card, CardHeader, EmptyState, MetricCard, StatusDot, Tag, useToa
 import { subscribeToViolationEvents } from '../../lib/realtime'
 import { apiRequest, hasApiUrl } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
+import { resolveDisplayStatus } from '../../lib/cameraStatus'
 import { displayPpe } from '../../lib/ppeLabels'
 import type { CameraDto, PaginatedResponse, ViolationAnalytics, ViolationDto } from '../../types'
 import { useBreakpoint } from '../../lib/useBreakpoint'
@@ -84,8 +85,11 @@ export default function DashboardPage() {
   }, [token, toast])
 
   const openCount = useMemo(() => violations.filter((violation) => !violation.resolved_at).length, [violations])
-  const onlineCams = useMemo(() => cameras.filter((camera) => camera.status === 'active').length, [cameras])
-  const inactiveCameras = useMemo(() => Math.max(0, cameras.length - onlineCams), [cameras.length, onlineCams])
+  const connectedCams = useMemo(
+    () => cameras.filter((camera) => resolveDisplayStatus(camera) === 'connected').length,
+    [cameras],
+  )
+  const activeCams = useMemo(() => cameras.filter((camera) => camera.status === 'active').length, [cameras])
   const byDay = analytics?.by_day ?? []
   const compliance = analytics?.summary.compliance_rate ?? 0
 
@@ -101,11 +105,11 @@ export default function DashboardPage() {
           icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>}
         />
         <MetricCard
-          label="Cameras Online"
-          value={`${onlineCams}/${cameras.length}`}
-          delta={cameras.length === 0 ? 'Add cameras in Settings' : `${inactiveCameras} not active`}
+          label="Cameras Connected"
+          value={`${connectedCams}/${cameras.length}`}
+          delta={cameras.length === 0 ? 'Add cameras in Settings' : `${activeCams} active · ${cameras.length - connectedCams} not streaming`}
           deltaDir="neutral"
-          accent="var(--green)"
+          accent={connectedCams > 0 ? 'var(--green)' : 'var(--amber)'}
           icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>}
         />
         <MetricCard
