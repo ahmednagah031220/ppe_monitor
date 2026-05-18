@@ -20,7 +20,7 @@ load_dotenv(_INGESTION_ROOT / ".env")
 from workers.stream_manager import StreamManager
 from workers.inference_worker import InferenceWorker
 from workers.heartbeat import HeartbeatWorker
-from config.settings import settings
+from config.settings import log_connectivity_config, settings
 from utils.logger import get_logger
 
 logger = get_logger("ingestion")
@@ -30,10 +30,17 @@ async def main() -> None:
     logger.info("=" * 55)
     logger.info("  PPE Ingestion Service")
     logger.info("=" * 55)
+    log_connectivity_config(logger)
+    logger.info(
+        "video_source=%s worker_concurrency=%s camera_poll_interval_sec=%s",
+        settings.video_source,
+        settings.worker_concurrency,
+        settings.camera_poll_interval,
+    )
 
     manager = StreamManager()
-    worker  = InferenceWorker(concurrency=settings.worker_concurrency)
-    heartbeat = HeartbeatWorker()
+    worker = InferenceWorker(concurrency=settings.worker_concurrency)
+    heartbeat = HeartbeatWorker(meta_provider=manager.heartbeat_meta)
 
     loop = asyncio.get_running_loop()
 

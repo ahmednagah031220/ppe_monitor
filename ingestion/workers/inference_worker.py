@@ -27,6 +27,7 @@ import httpx
 from config.settings import backend_auth_headers, settings
 from frame_queue.publisher import frame_queue
 from utils.logger import get_logger, log_with_fields
+from utils.pipeline_state import get_pipeline_idle
 
 log = get_logger("ingestion.worker")
 
@@ -107,6 +108,10 @@ class InferenceWorker:
 
         while self._running:
             try:
+                if await get_pipeline_idle(frame_queue._redis):
+                    await asyncio.sleep(settings.worker_idle_poll_sec)
+                    continue
+
                 result = await frame_queue._redis.brpop(
                     f"bull:{queue}:wait", timeout=settings.redis_brpop_timeout_sec
                 )
