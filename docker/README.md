@@ -43,6 +43,10 @@ Edit **`.env`**:
 
 6. **`INFERENCE_URL`** / **`BACKEND_URL`** — URLs ingestion uses inside the Compose network (defaults are in **`.env.docker.example`**).
 
+7. Optional RTSP / idle tuning for **ingestion** (also in **`ingestion/.env.example`**):  
+   `RTSP_PROBE_TIMEOUT_SEC`, `RTSP_FRAME_TIMEOUT_SEC`, `RTSP_RECONNECT_MAX_DELAY_SEC`, `CONNECTION_REPORT_DEBOUNCE_SEC`, `WORKER_IDLE_POLL_SEC`.  
+   Compose passes these from root **`.env`** with safe defaults if unset. Ingestion logs effective values at startup.
+
 ## Run
 
 ```bash

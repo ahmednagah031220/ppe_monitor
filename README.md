@@ -239,7 +239,8 @@ Copy templates **never commit real `.env` files**:
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
-cp ingestion/.env.example ingestion/.env
+cp ingestion/.env.example ingestion/.env  
+# Or run `scripts/bootstrap.sh` / `./scripts/start_all.sh` — merges any new keys from `*.env.example` without overwriting secrets.
 cp inference/.env.example inference/.env
 # Docker stack from repo root:
 cp .env.docker.example .env
@@ -278,8 +279,15 @@ Validation of numeric ranges occurs in **`backend/src/config/validateEnv.ts`** a
 | `VIDEO_SOURCE`, `FRAME_QUEUE_NAME`, worker tuning | Pipeline throughput |
 | `LOG_LEVEL`, `LOG_FORMAT` | `LOG_FORMAT=json` for one JSON line per log record |
 | `INGESTION_LOG_BACKEND_DEDUPE` | `true` / `1` — structured log when backend extends a violation (see `config/settings.py`) |
+| `RTSP_PROBE_TIMEOUT_SEC` | `ffprobe` reachability timeout (default **10**) |
+| `RTSP_FRAME_TIMEOUT_SEC` | No-frame watchdog per ffmpeg session (default **30**) |
+| `RTSP_RECONNECT_MAX_DELAY_SEC` | Cap on exponential reconnect backoff (default **60**) |
+| `CONNECTION_REPORT_DEBOUNCE_SEC` | Debounce for connection reports to backend (default **5**) |
+| `WORKER_IDLE_POLL_SEC` | Worker sleep when pipeline idle (default **2**) |
 
-Numeric URL/timeouts and queue-depth fields use **Pydantic `Field` bounds** at settings load (see `ingestion/config/settings.py`).
+Numeric URL/timeouts and queue-depth fields use **Pydantic `Field` bounds** at settings load (see `ingestion/config/settings.py`). Omitted or invalid connectivity values fall back to defaults and are **logged at ingestion startup** (no secrets).
+
+At startup, ingestion logs: `connectivity config: rtsp_probe_timeout_sec=…` etc.
 
 ### Inference (`inference/.env.example`)
 
@@ -356,6 +364,46 @@ See **`docker-compose.yml`** and **`docker/README.md`**. Compose wires Redis, ba
 - **Seed script** `backend/scripts/seedPipelineCameras.ts` uses **non-routable placeholders** unless `SEED_RTSP_CAMERA_1` / `SEED_RTSP_CAMERA_2` are set—**no credentials in source**.  
 - Test helpers `inference/test_camera.py` and `test_rtsp_cameras.py` use the same placeholder policy.
 
+### Camera connection status lifecycle
+
+Ingestion probes each RTSP URL (`ffprobe`) before starting `ffmpeg`, watches for frame timeouts, and reports health to the backend (`POST /api/system/cameras/connection-report`, internal secret). The API stores:
+
+| Field | Meaning |
+|-------|---------|
+| `connection_status` | `connected`, `disconnected`, `unreachable`, or `unknown` (stream health from ingestion) |
+| `status` | Admin lifecycle: `active`, `inactive`, `error` |
+| `display_status` | UI summary: `connected`, `disconnected`, `inactive`, `error` |
+
+**Rules:** admin `inactive` always shows inactive. `unreachable` after repeated probe failures sets admin `error` until the stream recovers (`connected` clears `error` → `active`). WebSocket event **`camera.updated`** pushes row updates to the dashboard.
+
+### Pipeline idle behaviour
+
+When **no** configured active camera has `connection_status = connected`:
+
+1. Ingestion sets Redis `ppe:pipeline:idle=1` and stops enqueueing useful work (RTSP readers backoff with capped exponential delay — no tight reconnect loops).  
+2. Inference **workers** poll Redis and sleep (`WORKER_IDLE_POLL_SEC`, default 2s) instead of calling `/detect`.  
+3. Heartbeat meta includes `pipeline_idle: true`; **`GET /api/system/status`** sets `live_pipeline_ok=false` until a camera reconnects.
+
+File/webcam modes (`VIDEO_SOURCE=file|webcam`) keep the pipeline active for dev.
+
+### Ingestion env (connectivity)
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `RTSP_PROBE_TIMEOUT_SEC` | 10 | `ffprobe` reachability timeout |
+| `RTSP_FRAME_TIMEOUT_SEC` | 30 | No-frame watchdog per ffmpeg session |
+| `RTSP_RECONNECT_MAX_DELAY_SEC` | 60 | Cap on exponential reconnect backoff |
+| `CONNECTION_REPORT_DEBOUNCE_SEC` | 5 | Batch connection reports to backend |
+| `WORKER_IDLE_POLL_SEC` | 2 | Sleep when pipeline idle |
+
+Copy from `ingestion/.env.example` or rely on defaults; Docker Compose passes the same keys via `.env` / `.env.docker.example`.
+
+### Troubleshooting cameras
+
+- **Live badge off, cameras “active” but disconnected:** RTSP URL wrong, firewall, or NVR offline — check ingestion logs for `RTSP probe failed` / `No frames within timeout`.  
+- **Pipeline idle but camera should work:** ensure camera has `zone_id`, zone `is_active`, and `status=active`; run migration `0013_camera_connection_status.sql`.  
+- **High CPU with no cameras:** confirm `ppe:pipeline:idle` is `1` in Redis and workers log idle sleeps; verify `VIDEO_SOURCE=rtsp` in production.
+
 ---
 
 ## AI model setup and weights
@@ -377,7 +425,7 @@ See **`docker-compose.yml`** and **`docker/README.md`**. Compose wires Redis, ba
 
 - **Swagger UI**: `/api-docs` (server URL from `SWAGGER_SERVER_URL`).  
 - **REST**: `/api/violations`, `/api/cameras`, `/api/zones`, `/api/auth`, …  
-- **WebSocket**: `/ws/violations?token=<JWT>` — events `violation.created`, `violation.updated`.
+- **WebSocket**: `/ws/violations?token=<JWT>` — events `violation.created`, `violation.updated`, `camera.updated`.
 
 ### Example: merge response (`POST /api/violations`)
 
