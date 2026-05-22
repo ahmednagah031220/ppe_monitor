@@ -1,113 +1,76 @@
 import { Request, Response } from 'express'
+
+import { NotFoundError, ValidationError } from '../../../shared/errors/index.js'
 import pool from '../config/db.js'
-import type { ZoneDto } from '../../../shared/dto.js'
+import { container } from '../container.js'
 import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
 import { buildDedupeGroupKey } from '../services/zoneResolution.js'
+import { asyncHandler } from './_base.js'
 
-export const createZone = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { name, description, required_ppe, is_active } = req.body
-
-    if (!name) {
-      res.status(400).json({ error: 'Name is required' })
-      return
-    }
-
-    const dedupeKey = buildDedupeGroupKey(name)
-    const { rows } = await pool.query<ZoneDto>(
-      `INSERT INTO zone (name, description, required_ppe, is_active, dedupe_group_key)
-       VALUES ($1, $2, COALESCE($3, '{}'::text[]), COALESCE($4, true), $5)
-       RETURNING *`,
-      [name, description ?? null, required_ppe ?? null, is_active ?? null, dedupeKey]
-    )
-
-    await syncZoneActiveFromCameras(pool)
-    res.status(201).json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
+function zoneIdParam(req: Request): string {
+  return String(req.params.id ?? '').trim()
 }
 
-export const getZones = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { is_active } = req.query
-    const params: boolean[] = []
-    const where = typeof is_active !== 'undefined' ? 'WHERE is_active = $1' : ''
-    if (typeof is_active !== 'undefined') {
-      params.push(String(is_active) === 'true')
-    }
+export const createZone = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { name, description, required_ppe, is_active } = req.body
 
-    const { rows } = await pool.query<ZoneDto>(
-      `SELECT * FROM zone ${where} ORDER BY name ASC`,
-      params
-    )
-    res.json(rows)
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+  if (!name) {
+    throw new ValidationError('Name is required')
   }
-}
 
-export const getZoneById = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rows } = await pool.query<ZoneDto>(
-      `SELECT * FROM zone WHERE id = $1`,
-      [req.params.id]
-    )
+  const row = await container.zoneRepository.create(pool, {
+    name,
+    description,
+    required_ppe,
+    is_active,
+    dedupe_group_key: buildDedupeGroupKey(name),
+  })
 
-    if (!rows.length) {
-      res.status(404).json({ error: 'Zone not found' })
-      return
-    }
+  await syncZoneActiveFromCameras(pool)
+  res.status(201).json(row)
+})
 
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+export const getZones = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { is_active } = req.query
+  const filters =
+    typeof is_active !== 'undefined' ? { isActive: String(is_active) === 'true' } : undefined
+
+  const rows = await container.zoneRepository.list(pool, filters)
+  res.json(rows)
+})
+
+export const getZoneById = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const row = await container.zoneRepository.findById(pool, zoneIdParam(req))
+  if (!row) {
+    throw new NotFoundError('Zone', zoneIdParam(req))
   }
-}
+  res.json(row)
+})
 
-export const updateZone = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { name, description, required_ppe, is_active } = req.body
+export const updateZone = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { name, description, required_ppe, is_active } = req.body
 
-    const dedupeKey = typeof name === 'string' ? buildDedupeGroupKey(name) : null
-    const { rows } = await pool.query<ZoneDto>(
-      `UPDATE zone
-       SET name        = COALESCE($1, name),
-           description = COALESCE($2, description),
-           required_ppe = COALESCE($3, required_ppe),
-           is_active   = COALESCE($4, is_active),
-           dedupe_group_key = COALESCE($6, dedupe_group_key)
-       WHERE id = $5
-       RETURNING *`,
-      [name, description, required_ppe, is_active, req.params.id, dedupeKey]
-    )
+  const dedupeKey = typeof name === 'string' ? buildDedupeGroupKey(name) : null
+  const row = await container.zoneRepository.update(pool, zoneIdParam(req), {
+    name,
+    description,
+    required_ppe,
+    is_active,
+    dedupe_group_key: dedupeKey,
+  })
 
-    if (!rows.length) {
-      res.status(404).json({ error: 'Zone not found' })
-      return
-    }
-
-    await syncZoneActiveFromCameras(pool)
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+  if (!row) {
+    throw new NotFoundError('Zone', zoneIdParam(req))
   }
-}
 
-export const deleteZone = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rowCount } = await pool.query(
-      `DELETE FROM zone WHERE id = $1`,
-      [req.params.id]
-    )
+  await syncZoneActiveFromCameras(pool)
+  res.json(row)
+})
 
-    if (!rowCount) {
-      res.status(404).json({ error: 'Zone not found' })
-      return
-    }
-
-    res.status(204).send()
-  } catch (err: any) {    
-    res.status(500).json({ error: err.message })
+export const deleteZone = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const deleted = await container.zoneRepository.delete(pool, zoneIdParam(req))
+  if (!deleted) {
+    throw new NotFoundError('Zone', zoneIdParam(req))
   }
-}
+  res.status(204).send()
+})

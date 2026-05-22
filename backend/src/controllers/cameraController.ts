@@ -1,8 +1,16 @@
 import { Request, Response } from 'express'
+
+import { NotFoundError, ValidationError } from '../../../shared/errors/index.js'
 import pool from '../config/db.js'
-import type { CameraDto } from '../../../shared/dto.js'
+import { container } from '../container.js'
+import type { CameraDto } from '../../../shared/dto/camera.dto.js'
 import { deriveCameraDisplayStatus } from '../services/cameraConnectivity.js'
 import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
+import { asyncHandler } from './_base.js'
+
+function cameraIdParam(req: Request): string {
+  return String(req.params.id ?? '').trim()
+}
 
 function enrichCameraRow(row: CameraDto): CameraDto {
   const connection = row.connection_status ?? 'unknown'
@@ -14,167 +22,98 @@ function enrichCameraRow(row: CameraDto): CameraDto {
 }
 
 async function deactivateCamerasWithoutZone(): Promise<void> {
-  await pool.query(
-    `UPDATE camera
-     SET status = 'inactive'
-     WHERE zone_id IS NULL
-       AND status <> 'inactive'`,
+  await container.cameraRepository.deactivateWithoutZone(pool)
+}
+
+export const createCamera = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
+
+  if (!name) {
+    throw new ValidationError('name is required')
+  }
+
+  const effectiveStatus = zone_id ? (status ?? 'active') : 'inactive'
+  try {
+    const row = await container.cameraRepository.create(pool, {
+      zone_id: zone_id ?? null,
+      name,
+      rtsp_url,
+      inference_fps,
+      detection_confidence,
+      status: effectiveStatus,
+    })
+
+    await syncZoneActiveFromCameras(pool)
+    res.status(201).json(enrichCameraRow(row))
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === '23503') {
+      throw new NotFoundError('Zone', String(zone_id ?? ''))
+    }
+    throw err
+  }
+})
+
+export const getCameras = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { zone_id, status } = req.query
+  await deactivateCamerasWithoutZone()
+  await syncZoneActiveFromCameras(pool)
+  const rows = await container.cameraRepository.list(pool, {
+    zoneId: zone_id ? String(zone_id) : undefined,
+    status: status ? String(status) : undefined,
+  })
+
+  res.json(rows.map(enrichCameraRow))
+})
+
+export const getCamera = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const row = await container.cameraRepository.findViewById(pool, cameraIdParam(req))
+  if (!row) {
+    throw new NotFoundError('Camera', cameraIdParam(req))
+  }
+  res.json(enrichCameraRow(row))
+})
+
+export const updateCamera = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
+  const id = cameraIdParam(req)
+  const existing = await container.cameraRepository.findById(pool, id)
+  if (!existing) {
+    throw new NotFoundError('Camera', id)
+  }
+  const hasZoneIdField = Object.prototype.hasOwnProperty.call(req.body, 'zone_id')
+  const hasDetectionConfidenceField = Object.prototype.hasOwnProperty.call(
+    req.body,
+    'detection_confidence',
   )
-}
+  const nextZoneId = hasZoneIdField ? (zone_id ?? null) : (existing.zone_id ?? null)
+  const nextDetectionConfidence = hasDetectionConfidenceField
+    ? (detection_confidence ?? null)
+    : (existing.detection_confidence ?? null)
+  const nextStatus = nextZoneId ? (status ?? existing.status) : 'inactive'
 
-export const createCamera = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
+  const row = await container.cameraRepository.update(pool, id, {
+    zone_id: nextZoneId,
+    name,
+    rtsp_url,
+    inference_fps,
+    detection_confidence: nextDetectionConfidence,
+    status: nextStatus,
+  })
 
-    if (!name) {
-      res.status(400).json({ error: 'name is required' })
-      return
-    }
-
-    const effectiveStatus = zone_id ? (status ?? 'active') : 'inactive'
-    const { rows } = await pool.query<CameraDto>(
-      `INSERT INTO camera (zone_id, name, rtsp_url, inference_fps, detection_confidence, status)
-       VALUES ($1, $2, $3, COALESCE($4, 1), $5, COALESCE($6, 'active'))
-       RETURNING *`,
-      [
-        zone_id ?? null,
-        name,
-        rtsp_url ?? null,
-        inference_fps ?? null,
-        detection_confidence ?? null,
-        effectiveStatus,
-      ]
-    )
-
-    await syncZoneActiveFromCameras(pool)
-    res.status(201).json(enrichCameraRow(rows[0]))
-  } catch (err: any) {
-    if (err.code === '23503') {
-      res.status(404).json({ error: 'Zone not found' })
-      return
-    }
-    res.status(500).json({ error: err.message })
+  if (!row) {
+    throw new NotFoundError('Camera', id)
   }
-}
 
-export const getCameras = async (req: Request, res: Response): Promise<void> => {
-  try {
-    await deactivateCamerasWithoutZone()
-    await syncZoneActiveFromCameras(pool)
-    const { zone_id, status } = req.query
-    const conditions: string[] = []
-    const params: string[] = []
+  await syncZoneActiveFromCameras(pool)
+  const view = await container.cameraRepository.findViewById(pool, id)
+  res.json(enrichCameraRow(view ?? row))
+})
 
-    if (zone_id) {
-      params.push(String(zone_id))
-      conditions.push(`c.zone_id = $${params.length}`)
-    }
-    if (status) {
-      params.push(String(status))
-      conditions.push(`c.status = $${params.length}`)
-    }
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-
-    const { rows } = await pool.query<CameraDto>(
-      `SELECT c.*, z.name AS zone_name
-       FROM camera c
-       LEFT JOIN zone z ON z.id = c.zone_id
-       ${where}
-       ORDER BY c.created_at DESC`,
-      params
-    )
-
-    res.json(rows.map(enrichCameraRow))
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+export const deleteCamera = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const deleted = await container.cameraRepository.delete(pool, cameraIdParam(req))
+  if (!deleted) {
+    throw new NotFoundError('Camera', cameraIdParam(req))
   }
-}
-
-export const getCamera = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rows } = await pool.query<CameraDto>(
-      `SELECT c.*, z.name AS zone_name
-       FROM camera c
-       LEFT JOIN zone z ON z.id = c.zone_id
-       WHERE c.id = $1`,
-      [req.params.id]
-    )
-
-    if (!rows.length) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    res.json(enrichCameraRow(rows[0]))
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
-
-export const updateCamera = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { zone_id, name, rtsp_url, inference_fps, detection_confidence, status } = req.body
-    const existing = await pool.query<CameraDto>(`SELECT * FROM camera WHERE id = $1`, [req.params.id])
-    if (!existing.rows.length) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-    const hasZoneIdField = Object.prototype.hasOwnProperty.call(req.body, 'zone_id')
-    const hasDetectionConfidenceField = Object.prototype.hasOwnProperty.call(req.body, 'detection_confidence')
-    const nextZoneId = hasZoneIdField ? (zone_id ?? null) : (existing.rows[0].zone_id ?? null)
-    const nextDetectionConfidence = hasDetectionConfidenceField
-      ? (detection_confidence ?? null)
-      : existing.rows[0].detection_confidence ?? null
-    const nextStatus = nextZoneId ? (status ?? existing.rows[0].status) : 'inactive'
-
-    const { rows } = await pool.query<CameraDto>(
-      `UPDATE camera
-       SET zone_id    = $1,
-           name       = COALESCE($2, name),
-           rtsp_url   = COALESCE($3, rtsp_url),
-           inference_fps = COALESCE($4, inference_fps),
-           detection_confidence = $5,
-           status     = $6
-       WHERE id = $7
-       RETURNING *`,
-      [
-        nextZoneId,
-        name,
-        rtsp_url,
-        inference_fps,
-        nextDetectionConfidence,
-        nextStatus,
-        req.params.id,
-      ]
-    )
-
-    if (!rows.length) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    await syncZoneActiveFromCameras(pool)
-    res.json(enrichCameraRow(rows[0]))
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
-
-export const deleteCamera = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rowCount } = await pool.query(
-      `DELETE FROM camera WHERE id = $1`,
-      [req.params.id]
-    )
-
-    if (!rowCount) {
-      res.status(404).json({ error: 'Camera not found' })
-      return
-    }
-
-    await syncZoneActiveFromCameras(pool)
-    res.status(204).send()
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
+  await syncZoneActiveFromCameras(pool)
+  res.status(204).send()
+})

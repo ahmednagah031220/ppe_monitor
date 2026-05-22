@@ -11,6 +11,7 @@ import cameraRoutes from './routes/camera.js'
 import violationRoutes from './routes/violation.js'
 import webhookRoutes from './routes/webhook.js'
 import systemRoutes from './routes/system.js'
+import videoAnalysisRoutes from './routes/videoAnalysis.js'
 import pool from './config/db.js'
 import { runMigrations } from './db/migrate.js'
 import swaggerUi from 'swagger-ui-express'
@@ -18,6 +19,7 @@ import swaggerJsdoc from 'swagger-jsdoc'
 import { initializeRealtime } from './realtime/ws.js'
 import { startSnapshotRetentionJob } from './jobs/snapshotRetention.js'
 import { requestIdMiddleware } from './middleware/requestId.js'
+import { globalErrorHandler } from './middleware/errorHandler.js'
 import {
   backfillZoneDedupeGroupKeys,
   expireSessionsInInactiveZones,
@@ -75,7 +77,13 @@ app.use(
     origin: corsOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Request-Id',
+      'X-Filename',
+      'X-Analysis-Session',
+    ],
   }),
 )
 app.use(requestIdMiddleware)
@@ -110,10 +118,13 @@ app.use('/api/cameras', cameraRoutes)
 app.use('/api/violations', violationRoutes)
 app.use('/api/webhooks', webhookRoutes)
 app.use('/api/system', systemRoutes)
+app.use('/api/video', videoAnalysisRoutes)
 
 app.get('/', (_req: Request, res: Response) => {
   res.send('Hello World!')
 })
+
+app.use(globalErrorHandler)
 
 const port = requirePositiveNumberEnv('PORT')
 

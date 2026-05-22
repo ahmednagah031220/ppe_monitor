@@ -1,71 +1,53 @@
 import { Request, Response } from 'express'
+
+import { NotFoundError, ValidationError } from '../../../shared/errors/index.js'
 import pool from '../config/db.js'
-import type { WebhookDto } from '../../../shared/dto.js'
+import { container } from '../container.js'
+import { asyncHandler } from './_base.js'
 
-export const getWebhooks = async (_req: Request, res: Response): Promise<void> => {
-  try {
-    const { rows } = await pool.query<WebhookDto>(
-      `SELECT id, name, url, is_active, created_at
-       FROM alert_webhook
-       ORDER BY created_at DESC`,
-    )
-    res.json(rows)
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
+function webhookIdParam(req: Request): string {
+  return String(req.params.id ?? '').trim()
 }
 
-export const createWebhook = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { name, url, secret, is_active } = req.body
-    if (!name || !url) {
-      res.status(400).json({ error: 'name and url are required' })
-      return
-    }
-    const { rows } = await pool.query<WebhookDto>(
-      `INSERT INTO alert_webhook (name, url, secret, is_active)
-       VALUES ($1, $2, $3, COALESCE($4, true))
-       RETURNING id, name, url, is_active, created_at`,
-      [name, url, secret ?? null, is_active ?? null],
-    )
-    res.status(201).json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
+export const getWebhooks = asyncHandler(async (_req: Request, res: Response): Promise<void> => {
+  const rows = await container.webhookRepository.list(pool)
+  res.json(rows)
+})
 
-export const updateWebhook = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { name, url, secret, is_active } = req.body
-    const { rows } = await pool.query<WebhookDto>(
-      `UPDATE alert_webhook
-       SET name = COALESCE($1, name),
-           url = COALESCE($2, url),
-           secret = COALESCE($3, secret),
-           is_active = COALESCE($4, is_active)
-       WHERE id = $5
-       RETURNING id, name, url, is_active, created_at`,
-      [name, url, secret, is_active, req.params.id],
-    )
-    if (!rows.length) {
-      res.status(404).json({ error: 'Webhook not found' })
-      return
-    }
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+export const createWebhook = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { name, url, secret, is_active } = req.body
+  if (!name || !url) {
+    throw new ValidationError('name and url are required')
   }
-}
+  const row = await container.webhookRepository.create(pool, {
+    name,
+    url,
+    secret,
+    is_active,
+  })
+  res.status(201).json(row)
+})
 
-export const deleteWebhook = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rowCount } = await pool.query(`DELETE FROM alert_webhook WHERE id = $1`, [req.params.id])
-    if (!rowCount) {
-      res.status(404).json({ error: 'Webhook not found' })
-      return
-    }
-    res.status(204).send()
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+export const updateWebhook = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const id = webhookIdParam(req)
+  const { name, url, secret, is_active } = req.body
+  const row = await container.webhookRepository.update(pool, id, {
+    name,
+    url,
+    secret,
+    is_active,
+  })
+  if (!row) {
+    throw new NotFoundError('Webhook', id)
   }
-}
+  res.json(row)
+})
+
+export const deleteWebhook = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const id = webhookIdParam(req)
+  const deleted = await container.webhookRepository.delete(pool, id)
+  if (!deleted) {
+    throw new NotFoundError('Webhook', id)
+  }
+  res.status(204).send()
+})

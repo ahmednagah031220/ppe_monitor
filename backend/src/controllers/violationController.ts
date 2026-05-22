@@ -20,12 +20,6 @@ import {
   violationSameCameraClusterHammingMax,
 } from '../services/violationDedupe.js'
 import { violationUseSessionEvents } from '../config/violationEnv.js'
-import {
-  bulkReviewViolationEvents,
-  recordSessionDeltas,
-  reviewViolationEvent,
-  setViolationSessionSnapshotLock,
-} from '../services/violationSession.js'
 import { syncZoneActiveFromCameras } from '../services/zoneLifecycle.js'
 import {
   CameraZoneError,
@@ -35,6 +29,26 @@ import {
 } from '../services/zoneResolution.js'
 import { broadcastViolationCreated, broadcastViolationUpdated } from '../realtime/ws.js'
 import type { ViolationDto } from '../../../shared/dto.js'
+import { container } from '../container.js'
+import { parseViolationListFilters } from '../repositories/violationEventFilters.js'
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../../shared/errors/index.js'
+import { asyncHandler } from './_base.js'
+
+function violationIdParam(req: Request): string {
+  return String(req.params.id ?? '').trim()
+}
+
+function requireReviewUserId(req: Request): string {
+  if (!req.user?.id || !canResolveViolations(req.user.role)) {
+    throw new ForbiddenError('Only administrators or supervisors may resolve violations')
+  }
+  return req.user.id
+}
 
 function normalizeMissingPpeSlugs(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null
@@ -49,15 +63,9 @@ function normalizeMissingPpeSlugs(raw: unknown): string[] | null {
 }
 
 async function fetchViolationView(db: Pool | PoolClient, id: string) {
-  const { rows } = await db.query<ViolationDto>(
-    `SELECT v.*, c.name AS camera_name, z.name AS zone_name
-     FROM violation v
-     LEFT JOIN camera c ON c.id = v.camera_id
-     LEFT JOIN zone z ON z.id = v.zone_id
-     WHERE v.id = $1`,
-    [id],
-  )
-  return rows[0] ?? null
+  const eventView = await container.violationRepository.findEventViewById(db, id)
+  if (eventView) return eventView
+  return container.violationRepository.findLegacyViewById(db, id)
 }
 
 export const createViolation = async (req: Request, res: Response): Promise<void> => {
@@ -126,7 +134,7 @@ export const createViolation = async (req: Request, res: Response): Promise<void
       try {
         let result
         try {
-          result = await recordSessionDeltas(client, {
+          result = await container.violationSessionService.recordDeltas(client, {
           sessionId: sessionIdStr,
           zoneId: resolvedZone.zoneId,
           logicalZoneIds: resolvedZone.logicalZoneIds,
@@ -532,379 +540,131 @@ export const updateViolationMedia = async (req: Request, res: Response): Promise
 /**
  * Aggregated stats for dashboard / analytics: last N calendar days (1–90), server date boundaries.
  */
-export const getViolationAnalytics = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const raw = Number(req.query.days ?? 7)
-    const days = Math.min(90, Math.max(1, Number.isFinite(raw) ? raw : 7))
+export const getViolationAnalytics = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const raw = Number(req.query.days ?? 7)
+  const days = Math.min(90, Math.max(1, Number.isFinite(raw) ? raw : 7))
+  const result = await container.violationRepository.analytics(pool, days)
+  res.json(result)
+})
 
-    const { rows: seriesRows } = await pool.query<{
-      d: string
-      day_label: string
-      count: number
-    }>(
-      `WITH bounds AS (
-         SELECT (CURRENT_DATE - ($1::int - 1))::date AS start_d, CURRENT_DATE::date AS end_d
-       ),
-       day_series AS (
-         SELECT generate_series((SELECT start_d FROM bounds), (SELECT end_d FROM bounds), INTERVAL '1 day')::date AS d
-       ),
-       daily AS (
-         SELECT detected_at::date AS d, COUNT(*)::int AS cnt
-         FROM violation_event
-         WHERE (detected_at::date) >= (SELECT start_d FROM bounds)
-          AND (detected_at::date) <= (SELECT end_d FROM bounds)
-         GROUP BY 1
-       )
-       SELECT day_series.d::text AS d,
-              TRIM(TO_CHAR(day_series.d, 'Dy')) AS day_label,
-              COALESCE(daily.cnt, 0)::int AS count
-       FROM day_series
-       LEFT JOIN daily ON daily.d = day_series.d
-       ORDER BY day_series.d`,
-      [days]
-    )
+export const getViolations = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const filters = parseViolationListFilters(req.query as Record<string, unknown>)
+  const page = await container.violationRepository.listEvents(pool, filters)
+  res.json(page)
+})
 
-    const { rows: ppeRows } = await pool.query<{ ppe: string; cnt: string }>(
-      `SELECT violation_type AS ppe, COUNT(*)::int AS cnt
-       FROM violation_event
-       WHERE (detected_at::date) >= (CURRENT_DATE - ($1::int - 1))
-         AND (detected_at::date) <= CURRENT_DATE
-       GROUP BY violation_type
-       ORDER BY cnt DESC`,
-      [days]
-    )
-
-    const { rows: sumRows } = await pool.query<{
-      total: string
-      resolved: string
-      unresolved: string
-    }>(
-      `SELECT
-         COUNT(*)::int AS total,
-         COUNT(*) FILTER (WHERE s.resolved_at IS NOT NULL)::int AS resolved,
-         COUNT(*) FILTER (WHERE s.resolved_at IS NULL)::int AS unresolved
-       FROM violation_event ve
-       JOIN violation_session s ON s.id = ve.session_id
-       WHERE (ve.detected_at::date) >= (CURRENT_DATE - ($1::int - 1))
-         AND (ve.detected_at::date) <= CURRENT_DATE`,
-      [days]
-    )
-
-    const sum = sumRows[0] ?? { total: '0', resolved: '0', unresolved: '0' }
-    const total = Number(sum.total)
-    const resolved = Number(sum.resolved)
-    const complianceRate = total === 0 ? 100 : Math.max(0, Math.min(100, Number(((resolved / total) * 100).toFixed(1))))
-
-    res.json({
-      days,
-      by_day: seriesRows.map((row) => ({
-        date: row.d,
-        day: row.day_label,
-        violations: row.count,
-      })),
-      by_ppe: ppeRows.map((row) => ({ type: row.ppe, count: Number(row.cnt) })),
-      summary: {
-        total,
-        resolved,
-        unresolved: Number(sum.unresolved),
-        compliance_rate: complianceRate,
-      },
-    })
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+export const getViolationById = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const violationId = String(req.params.id ?? '').trim()
+  const row = await container.violationRepository.findEventViewById(pool, violationId)
+  if (!row) {
+    throw new NotFoundError('Violation', violationId)
   }
-}
+  res.json(row)
+})
 
-const VIOLATION_EVENT_SELECT = `
-  SELECT ve.id, ve.camera_id, ve.zone_id, c.name AS camera_name, z.name AS zone_name,
-         ARRAY[ve.violation_type]::text[] AS missing_ppe,
-         ve.confidence, ve.detected_at::text, s.resolved_at::text,
-         s.resolved_by::text AS resolved_by,
-         ve.snapshot_url, s.video_url, s.thumbnail_url,
-         s.canonical_inference_event_id AS event_id,
-         COALESCE(s.snapshot_locked, false) AS snapshot_locked,
-         s.identity_fingerprint,
-         '[]'::jsonb AS identity_fp_anchors,
-         s.last_seen_at::text AS last_seen_at
-  FROM violation_event ve
-  JOIN violation_session s ON s.id = ve.session_id
-  LEFT JOIN camera c ON c.id = ve.camera_id
-  LEFT JOIN zone z ON z.id = ve.zone_id`
+export const updateViolation = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { status } = req.body
+  const violationId = violationIdParam(req)
+  const userId = requireReviewUserId(req)
 
-export const getViolations = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const {
-      camera_id,
-      zone_id,
-      missing_ppe,
-      q,
-      resolved,
-      snapshot_locked,
-      from,
-      to,
-      page = 1,
-      limit = 20,
-    } = req.query
-
-    const conditions: string[] = []
-    const params: unknown[] = []
-
-    if (camera_id) {
-      params.push(camera_id)
-      conditions.push(`ve.camera_id = $${params.length}`)
-    }
-    if (zone_id) {
-      params.push(zone_id)
-      conditions.push(`ve.zone_id = $${params.length}`)
-    }
-    const allowedPpe = new Set(['helmet', 'vest', 'gloves', 'boots', 'goggles'])
-    const missingPpeList = (Array.isArray(missing_ppe) ? missing_ppe : missing_ppe ? [missing_ppe] : [])
-      .map((v) => String(v).trim().toLowerCase())
-      .filter((v) => allowedPpe.has(v))
-    if (missingPpeList.length > 0) {
-      params.push(missingPpeList)
-      conditions.push(`ve.violation_type = ANY($${params.length}::text[])`)
-    }
-    if (q) {
-      const raw = String(q).trim()
-      const like = `%${raw.toLowerCase()}%`
-      const compactId = raw.replace(/-/g, '').toLowerCase()
-      params.push(like)
-      const likeIdx = params.length
-      if (compactId.length >= 4 && /^[0-9a-f]+$/i.test(compactId)) {
-        params.push(`%${compactId}%`)
-        const compactIdx = params.length
-        conditions.push(`(
-          LOWER(ve.id::text) LIKE $${likeIdx}
-          OR LOWER(REPLACE(ve.id::text, '-', '')) LIKE $${compactIdx}
-          OR LOWER(COALESCE(c.name, '')) LIKE $${likeIdx}
-          OR LOWER(COALESCE(z.name, '')) LIKE $${likeIdx}
-          OR LOWER(ve.violation_type) LIKE $${likeIdx}
-        )`)
-      } else {
-        conditions.push(`(
-          LOWER(ve.id::text) LIKE $${likeIdx}
-          OR LOWER(COALESCE(c.name, '')) LIKE $${likeIdx}
-          OR LOWER(COALESCE(z.name, '')) LIKE $${likeIdx}
-          OR LOWER(ve.violation_type) LIKE $${likeIdx}
-        )`)
-      }
-    }
-    if (typeof resolved !== 'undefined') {
-      if (String(resolved) === 'true') {
-        conditions.push('s.resolved_at IS NOT NULL')
-      } else if (String(resolved) === 'false') {
-        conditions.push('s.resolved_at IS NULL')
-      }
-    }
-    if (typeof snapshot_locked !== 'undefined') {
-      if (String(snapshot_locked) === 'true') {
-        conditions.push('s.snapshot_locked = true')
-      } else if (String(snapshot_locked) === 'false') {
-        conditions.push('s.snapshot_locked = false')
-      }
-    }
-    if (from) {
-      params.push(from)
-      conditions.push(`ve.detected_at >= $${params.length}`)
-    }
-    if (to) {
-      params.push(to)
-      conditions.push(`ve.detected_at <= $${params.length}`)
-    }
-
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-    const limitValue = Math.max(1, Number(limit) || 20)
-    const pageValue = Math.max(1, Number(page) || 1)
-    const offsetValue = (pageValue - 1) * limitValue
-
-    const { rows } = await pool.query<ViolationDto>(
-      `${VIOLATION_EVENT_SELECT}
-       ${where}
-       ORDER BY ve.detected_at DESC
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, limitValue, offsetValue],
-    )
-
-    const { rows: countRows } = await pool.query<{ total: number }>(
-      `SELECT COUNT(*)::int AS total
-       FROM violation_event ve
-       JOIN violation_session s ON s.id = ve.session_id
-       LEFT JOIN camera c ON c.id = ve.camera_id
-       LEFT JOIN zone z ON z.id = ve.zone_id
-       ${where}`,
-      params,
-    )
-
-    res.json({ data: rows, total: countRows[0]?.total ?? 0, page: pageValue, limit: limitValue })
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+  if (!['confirmed', 'dismissed'].includes(status)) {
+    throw new ValidationError('status must be confirmed or dismissed')
   }
-}
 
-export const getViolationById = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rows } = await pool.query<ViolationDto>(
-      `${VIOLATION_EVENT_SELECT}
-       WHERE ve.id = $1::uuid`,
-      [req.params.id],
-    )
-
-    if (!rows.length) {
-      res.status(404).json({ error: 'Violation not found' })
-      return
-    }
-
-    res.json(rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
-
-export const updateViolation = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { status } = req.body
-    const violationId = String(req.params.id ?? '').trim()
-
-    if (!req.user?.id || !canResolveViolations(req.user.role)) {
-      res.status(403).json({ error: 'Only administrators or supervisors may resolve violations' })
-      return
-    }
-
-    if (!['confirmed', 'dismissed'].includes(status)) {
-      res.status(400).json({ error: 'status must be confirmed or dismissed' })
-      return
-    }
-
-    const eventRow = await reviewViolationEvent(pool, violationId, req.user.id)
-    if (eventRow) {
-      logStructured('info', 'violation_manually_resolved', {
-        violation_id: violationId,
-        resolved_by: req.user.id,
-        resolution_status: status,
-        source: 'violation_event',
-      })
-      broadcastViolationUpdated(eventRow)
-      res.json(eventRow)
-      return
-    }
-
-    const { rows } = await pool.query<ViolationDto>(
-      `UPDATE violation
-       SET resolved_at = NOW(),
-           resolved_by = $1
-       WHERE id = $2::uuid
-         AND resolved_at IS NULL
-       RETURNING *`,
-      [req.user.id, violationId],
-    )
-
-    if (!rows.length) {
-      const { rows: existing } = await pool.query<{ resolved_at: string | null }>(
-        `SELECT resolved_at::text FROM violation WHERE id = $1::uuid
-         UNION ALL
-         SELECT s.resolved_at::text FROM violation_event ve
-         JOIN violation_session s ON s.id = ve.session_id
-         WHERE ve.id = $1::uuid
-         LIMIT 1`,
-        [violationId],
-      )
-      if (existing.length && existing[0].resolved_at) {
-        res.status(409).json({ error: 'Violation is already resolved' })
-        return
-      }
-      res.status(404).json({ error: 'Violation not found' })
-      return
-    }
-
+  const eventRow = await container.violationSessionService.reviewEvent(pool, violationId, userId)
+  if (eventRow) {
     logStructured('info', 'violation_manually_resolved', {
       violation_id: violationId,
-      resolved_by: req.user.id,
+      resolved_by: userId,
       resolution_status: status,
-      source: 'violation_legacy',
+      source: 'violation_event',
     })
-
-    const viewRows = await fetchViolationView(pool, rows[0].id)
-    const out = viewRows ?? rows[0]
-    broadcastViolationUpdated(out)
-    res.json(out)
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+    broadcastViolationUpdated(eventRow)
+    res.json(eventRow)
+    return
   }
-}
 
-export const setViolationSnapshotLock = async (req: Request, res: Response): Promise<void> => {
-  try {
+  const legacyRow = await container.violationRepository.resolveLegacyIfOpen(
+    pool,
+    violationId,
+    userId,
+  )
+  if (!legacyRow) {
+    const state = await container.violationRepository.findResolutionState(pool, violationId)
+    if (state?.resolved_at) {
+      throw new ConflictError('Violation is already resolved')
+    }
+    throw new NotFoundError('Violation', violationId)
+  }
+
+  logStructured('info', 'violation_manually_resolved', {
+    violation_id: violationId,
+    resolved_by: userId,
+    resolution_status: status,
+    source: 'violation_legacy',
+  })
+
+  const out = (await fetchViolationView(pool, legacyRow.id)) ?? legacyRow
+  broadcastViolationUpdated(out)
+  res.json(out)
+})
+
+export const setViolationSnapshotLock = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
     const { snapshot_locked } = req.body
-    const violationId = String(req.params.id ?? '').trim()
+    const violationId = violationIdParam(req)
 
-    const eventRow = await setViolationSessionSnapshotLock(pool, violationId, Boolean(snapshot_locked))
+    const eventRow = await container.violationSessionService.setSnapshotLock(
+      pool,
+      violationId,
+      Boolean(snapshot_locked),
+    )
     if (eventRow) {
       res.json(eventRow)
       return
     }
 
-    const { rows } = await pool.query<ViolationDto>(
-      `UPDATE violation
-       SET snapshot_locked = $1
-       WHERE id = $2::uuid
-       RETURNING *`,
-      [snapshot_locked, violationId],
+    const legacyRow = await container.violationRepository.setLegacySnapshotLock(
+      pool,
+      violationId,
+      Boolean(snapshot_locked),
     )
-    if (!rows.length) {
-      res.status(404).json({ error: 'Violation not found' })
-      return
+    if (!legacyRow) {
+      throw new NotFoundError('Violation', violationId)
     }
-    const viewRows = await fetchViolationView(pool, rows[0].id)
-    res.json(viewRows ?? rows[0])
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
+    const out = (await fetchViolationView(pool, legacyRow.id)) ?? legacyRow
+    res.json(out)
+  },
+)
 
-export const bulkReviewViolations = async (req: Request, res: Response): Promise<void> => {
-  try {
+export const bulkReviewViolations = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
     const { ids, status } = req.body
-
-    if (!req.user?.id || !canResolveViolations(req.user.role)) {
-      res.status(403).json({ error: 'Only administrators or supervisors may resolve violations' })
-      return
-    }
+    const userId = requireReviewUserId(req)
 
     if (!Array.isArray(ids) || ids.length === 0) {
-      res.status(400).json({ error: 'ids must be a non-empty array' })
-      return
+      throw new ValidationError('ids must be a non-empty array')
     }
     if (!['confirmed', 'dismissed'].includes(status)) {
-      res.status(400).json({ error: 'status must be confirmed or dismissed' })
-      return
+      throw new ValidationError('status must be confirmed or dismissed')
     }
 
     const idList = ids as string[]
-    const eventRows = await bulkReviewViolationEvents(pool, idList, req.user.id)
+    const eventRows = await container.violationSessionService.bulkReview(pool, idList, userId)
     for (const row of eventRows) {
       broadcastViolationUpdated(row)
     }
     const reviewedEventIds = new Set(eventRows.map((r) => r.id))
     const legacyIds = idList.filter((id) => !reviewedEventIds.has(id))
-
-    let legacyRows: ViolationDto[] = []
-    if (legacyIds.length > 0) {
-      const { rows } = await pool.query<ViolationDto>(
-        `UPDATE violation
-         SET resolved_at = NOW(),
-             resolved_by = $1
-         WHERE id = ANY($2::uuid[])
-           AND resolved_at IS NULL
-         RETURNING *`,
-        [req.user.id, legacyIds],
-      )
-      legacyRows = rows
-    }
+    const legacyRows = await container.violationRepository.bulkResolveLegacy(
+      pool,
+      legacyIds,
+      userId,
+    )
 
     if (eventRows.length > 0 || legacyRows.length > 0) {
       logStructured('info', 'violation_bulk_manually_resolved', {
-        resolved_by: req.user.id,
+        resolved_by: userId,
         resolution_status: status,
         event_count: eventRows.length,
         legacy_count: legacyRows.length,
@@ -912,25 +672,13 @@ export const bulkReviewViolations = async (req: Request, res: Response): Promise
     }
 
     res.json({ data: [...eventRows, ...legacyRows], updated: eventRows.length + legacyRows.length })
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
+  },
+)
+
+export const deleteViolation = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const deleted = await container.violationRepository.deleteLegacy(pool, violationIdParam(req))
+  if (!deleted) {
+    throw new NotFoundError('Violation', violationIdParam(req))
   }
-}
-
-export const deleteViolation = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { rowCount } = await pool.query(
-      `DELETE FROM violation WHERE id = $1`,
-      [req.params.id]
-    )
-
-    if (!rowCount) {
-      res.status(404).json({ error: 'Violation not found' })
-      return
-    }
-
-    res.status(204).send()
-  } catch (err: any) {
-    res.status(500).json({ error: err.message })
-  }
-}
+  res.status(204).send()
+})
