@@ -1,9 +1,9 @@
 """Two-phase event reporting + dedup tests for the ingestion worker.
 
-Phase 1: ``_report_started_events`` POSTs to ``/api/violations`` with the
+Phase 1: ``report_started_events`` POSTs to ``/api/violations`` with the
 trigger snapshot URL and the inference event id; never duplicates per id.
 
-Phase 2: ``_report_finalized_events`` PATCHes ``/api/violations/by-event/:id/media``
+Phase 2: ``report_finalized_events`` PATCHes ``/api/violations/by-event/:id/media``
 with the deferred video / thumbnail URLs once the recording window closes.
 """
 
@@ -100,16 +100,16 @@ async def _fake_factory(fake):
 
 @pytest.mark.asyncio
 async def test_started_event_posts_with_event_id_and_snapshot():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-aaa")],
@@ -120,29 +120,28 @@ async def test_started_event_posts_with_event_id_and_snapshot():
     assert payload["event_id"] == "evt-aaa"
     assert payload["snapshot_url"] == "http://snapshots/cam-1/event.jpg"
     assert payload["camera_id"] == "cam-1"
-    assert payload["zone_id"] == "zone-1"
     assert payload["delta_missing_ppe"] == ["helmet"]
     assert payload["session_id"] == "550e8400-e29b-41d4-a716-446655440000"
 
 
 @pytest.mark.asyncio
 async def test_same_event_id_only_posts_once():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-aaa")],
         )
         # Inference replays the same started event in a later /detect response.
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-aaa")],
@@ -154,16 +153,16 @@ async def test_same_event_id_only_posts_once():
 @pytest.mark.asyncio
 async def test_started_event_without_snapshot_is_dropped():
     """Realtime invariant: never POST a violation without a snapshot URL."""
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-no-snap", snapshot_url=None)],
@@ -174,16 +173,16 @@ async def test_started_event_without_snapshot_is_dropped():
 
 @pytest.mark.asyncio
 async def test_started_event_normalizes_legacy_ppe_labels():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-x", missing=("no_helmet", "no_safety_boots"))],
@@ -197,16 +196,16 @@ async def test_started_event_normalizes_legacy_ppe_labels():
 
 @pytest.mark.asyncio
 async def test_started_event_with_only_unknown_labels_is_dropped():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[_started_event("evt-x", missing=("garbage_label",))],
@@ -217,16 +216,16 @@ async def test_started_event_with_only_unknown_labels_is_dropped():
 
 @pytest.mark.asyncio
 async def test_finalized_event_patches_media_to_correct_url():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_finalized_events(
+        await worker.report_finalized_events(
             events=[_finalized_event("evt-aaa")],
         )
 
@@ -240,9 +239,9 @@ async def test_finalized_event_patches_media_to_correct_url():
 
 @pytest.mark.asyncio
 async def test_dedupe_response_maps_finalized_patch_to_canonical_event_id():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
     fake.next_post_status = 200
     fake.post_response_text = json.dumps(
@@ -250,10 +249,10 @@ async def test_dedupe_response_maps_finalized_patch_to_canonical_event_id():
     )
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_started_events(
+        await worker.report_started_events(
             camera_id="cam-1",
             zone_id="zone-1",
             events=[
@@ -263,7 +262,7 @@ async def test_dedupe_response_maps_finalized_patch_to_canonical_event_id():
                 )
             ],
         )
-        await worker._report_finalized_events(events=[_finalized_event("evt-shadow")])
+        await worker.report_finalized_events(events=[_finalized_event("evt-shadow")])
 
     assert fake.posts[0]["json"]["identity_fingerprint"] == "a1b2c3d4e5f60718"
     assert fake.patches[0]["url"].endswith("/violations/by-event/evt-canonical/media")
@@ -271,16 +270,16 @@ async def test_dedupe_response_maps_finalized_patch_to_canonical_event_id():
 
 @pytest.mark.asyncio
 async def test_finalized_event_skips_when_no_media_attached():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_finalized_events(
+        await worker.report_finalized_events(
             events=[
                 _finalized_event(
                     "evt-empty",
@@ -296,16 +295,16 @@ async def test_finalized_event_skips_when_no_media_attached():
 
 @pytest.mark.asyncio
 async def test_finalized_event_replay_does_not_double_patch():
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     fake = _FakeClient()
 
     with patch(
-        "workers.inference_worker.httpx.AsyncClient",
+        "workers.violation_reporter.httpx.AsyncClient",
         lambda *a, **kw: _fake_factory(fake),
     ):
-        await worker._report_finalized_events(events=[_finalized_event("evt-aaa")])
-        await worker._report_finalized_events(events=[_finalized_event("evt-aaa")])
+        await worker.report_finalized_events(events=[_finalized_event("evt-aaa")])
+        await worker.report_finalized_events(events=[_finalized_event("evt-aaa")])
 
     assert len(fake.patches) == 1

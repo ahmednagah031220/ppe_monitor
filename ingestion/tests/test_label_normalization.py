@@ -11,7 +11,7 @@ import pytest
 
 @pytest.fixture
 def normalize():
-    from workers.inference_worker import normalize_ppe_label
+    from workers.result_mapper import normalize_ppe_label
 
     return normalize_ppe_label
 
@@ -37,7 +37,7 @@ def test_normalize_unknown_returns_none(normalize, raw):
 
 
 def test_all_allowed_round_trip(normalize):
-    from workers.inference_worker import ALLOWED_PPE
+    from workers.result_mapper import ALLOWED_PPE
 
     for label in ALLOWED_PPE:
         assert normalize(label) == label

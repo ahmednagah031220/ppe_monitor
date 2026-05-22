@@ -41,9 +41,9 @@ def test_camera_defaults():
 @pytest.mark.asyncio
 async def test_report_finalized_events_patches_media_url():
     """Finalized events PATCH /violations/by-event/<id>/media; they do NOT POST."""
-    from workers.inference_worker import InferenceWorker
+    from workers.violation_reporter import ViolationReporter
 
-    worker = InferenceWorker(concurrency=1)
+    worker = ViolationReporter()
     patched_url: dict = {"value": None}
     patched_payload: dict = {}
 
@@ -63,8 +63,8 @@ async def test_report_finalized_events_patches_media_url():
     mock_client.patch = mock_patch
     mock_client.post = mock_post
 
-    with patch("workers.inference_worker.httpx.AsyncClient", return_value=mock_client):
-        await worker._report_finalized_events(
+    with patch("workers.violation_reporter.httpx.AsyncClient", return_value=mock_client):
+        await worker.report_finalized_events(
             events=[{
                 "id": "evt-001",
                 "track_id": "trk_1",
