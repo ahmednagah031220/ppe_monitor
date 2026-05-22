@@ -38,7 +38,7 @@ from core.recording_env import (
     SWEEP_INTERVAL_SEC,
 )
 from core.storage import upload_snapshot
-from models.manager import ModelRegistry
+from detectors.manager import ModelRegistry
 
 
 # ── State ─────────────────────────────────────────────────────────────────────

@@ -1,0 +1,11 @@
+.venv
+__pycache__
+*.pyc
+.git
+.env
+snapshots
+runs
+*.mp4
+*.avi
+test_*.py
+__pycache__

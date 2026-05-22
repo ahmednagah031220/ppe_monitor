@@ -6,6 +6,9 @@ from pathlib import Path
 import httpx
 
 
+from core.env_util import optional_env
+
+
 def read_env(name: str) -> str:
     return os.getenv(name, "").strip()
 
@@ -13,8 +16,11 @@ def read_env(name: str) -> str:
 SUPABASE_URL = read_env("SUPABASE_URL")
 SUPABASE_KEY = read_env("SUPABASE_SERVICE_KEY")
 STORAGE_BUCKET = read_env("SUPABASE_SNAPSHOT_BUCKET")
-LOCAL_SNAPSHOT_DIR = Path(read_env("LOCAL_SNAPSHOT_DIR") or "snapshots").resolve()
-LOCAL_SNAPSHOT_BASE_URL = read_env("LOCAL_SNAPSHOT_BASE_URL") or "http://localhost:8000/snapshots"
+LOCAL_SNAPSHOT_DIR = Path(optional_env("LOCAL_SNAPSHOT_DIR", "snapshots")).resolve()
+LOCAL_SNAPSHOT_BASE_URL = optional_env(
+    "LOCAL_SNAPSHOT_BASE_URL",
+    "http://localhost:8000/snapshots",
+)
 
 
 def _headers(content_type: str) -> dict:
