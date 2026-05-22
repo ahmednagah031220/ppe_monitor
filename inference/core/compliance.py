@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from models.base import Detection
+from detectors.base import Detection
 
 
 @dataclass

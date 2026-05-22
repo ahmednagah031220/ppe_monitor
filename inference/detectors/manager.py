@@ -10,8 +10,8 @@ from typing import Any
 import numpy as np
 
 from core.logger import get_logger
-from models.base import PPEDetector
-from models.factory import build_detector, load_detector
+from detectors.base import PPEDetector
+from detectors.factory import build_detector, load_detector
 
 logger = get_logger("inference")
 
