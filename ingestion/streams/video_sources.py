@@ -1,32 +1,24 @@
 import asyncio
 import time
-from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from typing import Awaitable, Callable
 
 import cv2
 import numpy as np
 
 from config.settings import settings
 from utils.logger import get_logger
-from streams.rtsp_reader import ConnectionHealthCallback, RTSPReader
-
-FrameCallback = Callable[[np.ndarray, str], Awaitable[None]]
+from streams.rtsp_reader import RTSPReader
+from streams.stream_reader import (
+    ConnectionHealthCallback,
+    FrameCallback,
+    StreamReader,
+    VideoSourceInterface,
+)
 
 log = get_logger("ingestion.video_source")
 
 
-class VideoSourceInterface(ABC):
-    @abstractmethod
-    async def start(self) -> None:
-        pass
-
-    @abstractmethod
-    async def stop(self) -> None:
-        pass
-
-
-class RTSPStreamSource(VideoSourceInterface):
+class RTSPStreamSource(StreamReader):
     def __init__(
         self,
         camera_id: str,
@@ -50,7 +42,7 @@ class RTSPStreamSource(VideoSourceInterface):
         await self._reader.stop()
 
 
-class OpenCvCaptureSource(VideoSourceInterface):
+class OpenCvCaptureSource(StreamReader):
     def __init__(
         self,
         source: str | int,
@@ -136,7 +128,7 @@ class WebcamSource(OpenCvCaptureSource):
         )
 
 
-def build_single_source(on_frame: FrameCallback) -> VideoSourceInterface:
+def build_single_source(on_frame: FrameCallback) -> StreamReader:
     if settings.video_source == "rtsp":
         return RTSPStreamSource(
             camera_id=settings.video_camera_id,

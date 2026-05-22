@@ -12,4 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=30s \
+  CMD python -c "import redis, os; redis.Redis(host=os.environ.get('REDIS_HOST','redis'), port=int(os.environ.get('REDIS_PORT','6379'))).ping()"
+
 CMD ["python", "main.py"]

@@ -1,5 +1,6 @@
 import asyncio
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import httpx
@@ -9,11 +10,8 @@ from config.models import Camera
 from config.settings import backend_auth_headers, settings
 from frame_queue.publisher import frame_queue
 from streams.rtsp_reader import ConnectionHealthCallback, encode_frame_jpeg
-from streams.video_sources import (
-    RTSPStreamSource,
-    VideoSourceInterface,
-    build_single_source,
-)
+from streams.stream_reader import StreamReader
+from streams.video_sources import RTSPStreamSource, build_single_source
 from utils.camera_reporter import report_camera_connections
 from utils.logger import get_logger
 from utils.pipeline_state import set_connected_camera_count, set_pipeline_idle
@@ -22,8 +20,12 @@ log = get_logger("ingestion.manager")
 
 
 class StreamManager:
-    def __init__(self):
-        self._sources: dict[str, VideoSourceInterface] = {}
+    def __init__(
+        self,
+        rtsp_reader_factory: Callable[..., StreamReader] | None = None,
+    ):
+        self._rtsp_reader_factory = rtsp_reader_factory or RTSPStreamSource
+        self._sources: dict[str, StreamReader] = {}
         self._poll_task: asyncio.Task | None = None
         self._cached_queue_depth: int = 0
         self._last_queue_check_monotonic: float = 0.0
@@ -314,7 +316,7 @@ class StreamManager:
             self._connection_errors[cam.id] = None
             await self._handle_frame(cam, frame, timestamp)
 
-        source = RTSPStreamSource(
+        source = self._rtsp_reader_factory(
             camera_id=cam.id,
             rtsp_url=cam.rtsp_url,
             fps=None,
