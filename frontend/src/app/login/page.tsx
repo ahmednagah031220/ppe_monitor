@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 import { useToast } from '../../components/ui'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { authApi, hasApiUrl } from '../../lib/api'
 import { useAuth, type AuthUser } from '../../lib/auth'
 import type { LoginResponseDto } from '../../types'
 
@@ -100,10 +100,7 @@ export default function LoginPage() {
         return
       }
       setGoogleLoading(true)
-      void apiRequest<LoginResponseDto>('/auth/google', {
-        method: 'POST',
-        body: { id_token: idToken },
-      })
+      void authApi.google({ id_token: idToken })
         .then((result) => {
           setAuth({ user: toAuthUser(result.user), token: result.token })
           navigate('/dashboard')
@@ -156,7 +153,7 @@ export default function LoginPage() {
     e.preventDefault()
     setLoading(true)
     try {
-      const result = await apiRequest<LoginResponseDto>('/auth/login', { method: 'POST', body: { email, password } })
+      const result = await authApi.login({ email, password })
       if (result.user.force_password_change) {
         setPendingToken(result.token)
         toast.info('Please set a new password to continue.')
@@ -175,7 +172,7 @@ export default function LoginPage() {
     if (newPassword.length < 8) { toast.error('Password must be at least 8 characters'); return }
     setLoading(true)
     try {
-      const result = await apiRequest<LoginResponseDto>('/auth/change-password', { method: 'POST', token: pendingToken, body: { new_password: newPassword } })
+      const result = await authApi.changePassword(pendingToken, { new_password: newPassword })
       setAuth({ user: toAuthUser(result.user), token: pendingToken })
       toast.success('Password updated')
       navigate('/dashboard')
@@ -188,7 +185,7 @@ export default function LoginPage() {
     if (!email) { toast.error('Enter your email address first'); return }
     setRequestingReset(true)
     try {
-      await apiRequest('/auth/request-password-reset', { method: 'POST', body: { email } })
+      await authApi.requestPasswordReset({ email })
       toast.success('Reset link sent if the account exists.')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to send reset link')

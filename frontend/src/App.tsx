@@ -8,6 +8,7 @@ import AnalyticsPage from './app/analytics/page'
 import SettingsPage from './app/settings/page'
 import ZonesPage from './app/zones/page'
 import WorkerDetailPage from './app/workers/detail/page'
+import VideoAnalysisPage from './app/video-analysis/page'
 import LoginPage from './app/login/page'
 import ResetPasswordPage from './app/reset-password/page'
 import SetupAccountPage from './app/setup-account/page'
@@ -146,6 +147,7 @@ export default function App() {
         <Route path="/dashboard"   element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><DashboardPage /></Layout>}</AuthGuard>} />
         <Route path="/violations"  element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><ViolationsPage /></Layout>}</AuthGuard>} />
         <Route path="/cameras"     element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><CamerasPage /></Layout>}</AuthGuard>} />
+        <Route path="/video-analysis" element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><VideoAnalysisPage /></Layout>}</AuthGuard>} />
         <Route path="/analytics"   element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><AnalyticsPage /></Layout>}</AuthGuard>} />
         <Route path="/zones"       element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><ZonesPage /></Layout>}</AuthGuard>} />
         <Route path="/settings"    element={<AuthGuard>{({ livePipelineReady }) => <Layout livePipelineReady={livePipelineReady}><SettingsPage /></Layout>}</AuthGuard>} />

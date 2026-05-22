@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Card, CardHeader, Btn, Badge, TextInput, Textarea, Checkbox, EmptyState, useToast, Tag } from '../../components/ui'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { hasApiUrl, zoneApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { PPE_SLUGS, displayPpe, ppeIcon, ppeColor, type PPESlug } from '../../lib/ppeLabels'
 import { useBreakpoint } from '../../lib/useBreakpoint'
@@ -25,7 +25,7 @@ export default function ZonesPage() {
   useEffect(() => {
     if (!hasApiUrl() || !token) return
     setLoading(true)
-    apiRequest<ZoneDto[]>('/zones', { token })
+    zoneApi.list(token)
       .then(setZones)
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -54,10 +54,10 @@ export default function ZonesPage() {
     const body = { name: name.trim(), description: description.trim() || null, required_ppe: requiredPpe, is_active: isActive }
     try {
       if (editingId) {
-        const updated = await apiRequest<ZoneDto>(`/zones/${editingId}`, { method: 'PUT', token, body })
+        const updated = await zoneApi.update(token, editingId, body)
         setZones(z => z.map(x => x.id === editingId ? updated : x))
       } else {
-        const created = await apiRequest<ZoneDto>('/zones', { method: 'POST', token, body })
+        const created = await zoneApi.create(token, body)
         setZones(z => [created, ...z])
       }
       toast.success(editingId ? 'Zone updated' : 'Zone created')
@@ -69,7 +69,7 @@ export default function ZonesPage() {
 
   async function deleteZone(id: string) {
     try {
-      if (hasApiUrl()) await apiRequest(`/zones/${id}`, { method: 'DELETE', token })
+      if (hasApiUrl()) await zoneApi.remove(token, id)
       setZones(z => z.filter(x => x.id !== id))
       if (editingId === id) beginCreate()
       toast.success('Zone deleted')

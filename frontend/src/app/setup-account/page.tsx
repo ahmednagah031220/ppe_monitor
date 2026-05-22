@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Btn, TextInput, useToast } from '../../components/ui'
-import { apiRequest } from '../../lib/api'
+import { authApi } from '../../lib/api'
 
 export default function SetupAccountPage() {
   const [searchParams] = useSearchParams()
@@ -19,7 +19,7 @@ export default function SetupAccountPage() {
     if (password !== confirm) { toast.error('Passwords do not match'); return }
     setLoading(true)
     try {
-      await apiRequest('/auth/setup-account', { method: 'POST', body: { token, new_password: password } })
+      await authApi.setupAccount({ token, new_password: password })
       setDone(true)
       toast.success('Account activated — you can now sign in')
     } catch (err) {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Card, CardHeader, EmptyState, MetricCard, ProgressBar, SelectInput, useToast } from '../../components/ui'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { hasApiUrl, violationApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { displayPpe, ppeColor, ppeIcon } from '../../lib/ppeLabels'
 import type { ViolationAnalytics } from '../../types'
@@ -38,7 +38,7 @@ export default function AnalyticsPage() {
       return
     }
     setLoading(true)
-    apiRequest<ViolationAnalytics>(`/violations/analytics?days=${days}`, { token })
+    violationApi.analytics(token, days)
       .then((result) => {
         setAnalytics(result)
         setLoadError(null)

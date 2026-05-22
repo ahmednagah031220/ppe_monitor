@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Btn, TextInput, useToast } from '../../components/ui'
-import { apiRequest } from '../../lib/api'
+import { authApi } from '../../lib/api'
 
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams()
@@ -16,7 +16,7 @@ export default function ResetPasswordPage() {
     if (!token) { toast.error('Missing reset token'); return }
     setLoading(true)
     try {
-      await apiRequest('/auth/reset-password', { method: 'POST', body: { token, new_password: newPassword } })
+      await authApi.resetPassword({ token, new_password: newPassword })
       setDone(true)
       toast.success('Password reset successfully')
     } catch (err) {

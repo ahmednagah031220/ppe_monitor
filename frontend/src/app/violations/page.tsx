@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardHeader, Badge, Btn, Tag, EmptyState, StatusDot, Modal, TextInput, SelectInput, useToast } from '../../components/ui'
 import { timeAgo, violationLabel, violationColor, violationDim, violationIcon, statusColor } from '../../lib/utils'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { hasApiUrl, violationApi } from '../../lib/api'
 import { subscribeToViolationEvents } from '../../lib/realtime'
 import { useAuth } from '../../lib/auth'
 import { canResolveViolations } from '../../lib/violationAuth'
 import { PPE_SLUGS, displayPpe, ppeColor, ppeIcon, isMissingPpe, type PPESlug } from '../../lib/ppeLabels'
-import type { ViolationDto, PaginatedResponse } from '../../types'
+import type { ViolationDto } from '../../types'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 
 const PAGE_LIMIT = 10
@@ -76,7 +76,7 @@ export default function ViolationsPage() {
         const to   = new Date(dateFilter); to.setHours(23,59,59,999)
         params.set('from', from.toISOString()); params.set('to', to.toISOString())
       }
-      const result = await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?${params}`, { token })
+      const result = await violationApi.list(token, params.toString())
       setViolations(result.data); setTotal(result.total)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load violations')
@@ -113,7 +113,7 @@ export default function ViolationsPage() {
     if (!selected) return
     try {
       if (hasApiUrl() && token) {
-        await apiRequest(`/violations/${selected.id}/review`, { method: 'PATCH', token, body: { status } })
+        await violationApi.review(token, selected.id, { status })
       }
       toast.success(status === 'confirmed' ? 'Violation confirmed and resolved.' : 'Violation dismissed.')
       setSelectedId(null)
@@ -125,7 +125,7 @@ export default function ViolationsPage() {
     if (!isAdmin) return
     try {
       if (hasApiUrl() && token) {
-        await apiRequest<ViolationDto>(`/violations/${id}/snapshot-lock`, { method: 'PATCH', token, body: { snapshot_locked: !current } })
+        await violationApi.setSnapshotLock(token, id, !current)
       }
       await loadViolations()
       toast.success(!current ? 'Snapshot locked.' : 'Snapshot unlocked.')
@@ -138,7 +138,7 @@ export default function ViolationsPage() {
       if (!hasApiUrl() || !token) {
         throw new Error('API is not configured')
       }
-      const all = (await apiRequest<PaginatedResponse<ViolationDto>>(`/violations?page=1&limit=5000`, { token })).data
+      const all = (await violationApi.list(token, 'page=1&limit=5000')).data
       const header = ['id', 'detected_at', 'camera', 'zone', 'missing_ppe', 'confidence', 'resolved_at', 'snapshot_locked'].join(',')
       const rows = all.map(r => [
         escapeCsvCell(r.id),

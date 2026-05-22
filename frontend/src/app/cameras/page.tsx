@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Card, CardHeader, EmptyState, StatusDot, Tag, useToast } from '../../components/ui'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { cameraApi, hasApiUrl } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import {
   displayStatusColor,
@@ -80,7 +80,7 @@ export default function CamerasPage() {
       }
       setLoading(true)
       try {
-        const rows = await apiRequest<CameraDto[]>('/cameras', { token })
+        const rows = await cameraApi.list(token)
         setCameras(rows)
         setLoadError(null)
       } catch (err) {

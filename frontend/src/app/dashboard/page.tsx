@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge, Card, CardHeader, EmptyState, MetricCard, StatusDot, Tag, useToast } from '../../components/ui'
 import { subscribeToViolationEvents } from '../../lib/realtime'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import { cameraApi, hasApiUrl, violationApi } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { resolveDisplayStatus } from '../../lib/cameraStatus'
 import { displayPpe } from '../../lib/ppeLabels'
-import type { CameraDto, PaginatedResponse, ViolationAnalytics, ViolationDto } from '../../types'
+import type { CameraDto, ViolationAnalytics, ViolationDto } from '../../types'
 import { useBreakpoint } from '../../lib/useBreakpoint'
 
 function TooltipContent({ active, payload, label }: any) {
@@ -42,9 +42,9 @@ export default function DashboardPage() {
       }
       try {
         const [violationsResponse, analyticsResponse, camerasResponse] = await Promise.all([
-          apiRequest<PaginatedResponse<ViolationDto>>('/violations?limit=8&page=1', { token }),
-          apiRequest<ViolationAnalytics>('/violations/analytics?days=7', { token }),
-          apiRequest<CameraDto[]>('/cameras', { token }),
+          violationApi.list(token, 'limit=8&page=1'),
+          violationApi.analytics(token, 7),
+          cameraApi.list(token),
         ])
         setViolations(violationsResponse.data)
         setAnalytics(analyticsResponse)

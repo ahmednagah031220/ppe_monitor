@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { Card, CardHeader, Btn, Badge, Tabs, TextInput, Textarea, SelectInput, Checkbox, Modal, EmptyState, Tag, useToast } from '../../components/ui'
-import { apiRequest, hasApiUrl } from '../../lib/api'
+import {
+  cameraApi,
+  hasApiUrl,
+  systemApi,
+  userApi,
+  webhookApi,
+  zoneApi,
+} from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { PPE_SLUGS, displayPpe, ppeIcon, ppeColor, type PPESlug } from '../../lib/ppeLabels'
 import { useBreakpoint } from '../../lib/useBreakpoint'
@@ -53,14 +60,11 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!hasApiUrl() || !token) return
-    apiRequest<ZoneDto[]>('/zones', { token }).then(setZones).catch(() => {})
-    apiRequest<CameraDto[]>('/cameras', { token }).then(setCameras).catch(() => {})
-    apiRequest<ManagedUserDto[]>('/users', { token }).then(setUsers).catch(() => {})
-    apiRequest<AlertWebhookDto[]>('/webhooks', { token }).then(setWebhooks).catch(() => {})
-    apiRequest<{ value: number; updated_at: string | null; updated_by: string | null }>(
-      '/system/settings/confidence-min',
-      { token },
-    )
+    zoneApi.list(token).then(setZones).catch(() => {})
+    cameraApi.list(token).then(setCameras).catch(() => {})
+    userApi.list(token).then(setUsers).catch(() => {})
+    webhookApi.list(token).then(setWebhooks).catch(() => {})
+    systemApi.confidenceMin(token)
       .then((res) => {
         const value = Number(res?.value)
         if (Number.isFinite(value)) {
@@ -81,10 +85,7 @@ export default function SettingsPage() {
     setSavingGlobalConfidence(true)
     try {
       if (hasApiUrl() && token) {
-        const res = await apiRequest<{ value: number; updated_at: string | null }>(
-          '/system/settings/confidence-min',
-          { method: 'PATCH', token, body: { value: parsed } },
-        )
+        const res = await systemApi.setConfidenceMin(token, parsed)
         const value = Number(res?.value)
         if (Number.isFinite(value)) {
           setGlobalConfidence(value)
@@ -112,7 +113,7 @@ export default function SettingsPage() {
   async function savePpeRules() {
     if (!ppeZoneId) { toast.error('Select a zone first'); return }
     try {
-      if (hasApiUrl() && token) await apiRequest(`/zones/${ppeZoneId}`, { method: 'PUT', token, body: { required_ppe: ppeRules } })
+      if (hasApiUrl() && token) await zoneApi.update(token, ppeZoneId, { required_ppe: ppeRules })
       setZones(zs => zs.map(z => z.id === ppeZoneId ? { ...z, required_ppe: ppeRules } : z))
       toast.success('PPE rules updated')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
@@ -125,8 +126,8 @@ export default function SettingsPage() {
     const body = { name: zoneName.trim(), description: zoneDesc.trim() || null, required_ppe: zonePpe, is_active: zoneActive }
     try {
       if (hasApiUrl() && token) {
-        if (editingZoneId) { const u = await apiRequest<ZoneDto>(`/zones/${editingZoneId}`, { method: 'PUT', token, body }); setZones(zs => zs.map(z => z.id === editingZoneId ? u : z)) }
-        else { const c = await apiRequest<ZoneDto>('/zones', { method: 'POST', token, body }); setZones(zs => [c, ...zs]) }
+        if (editingZoneId) { const u = await zoneApi.update(token, editingZoneId, body); setZones(zs => zs.map(z => z.id === editingZoneId ? u : z)) }
+        else { const c = await zoneApi.create(token, body); setZones(zs => [c, ...zs]) }
       } else {
         if (editingZoneId) setZones(zs => zs.map(z => z.id === editingZoneId ? { ...z, ...body } : z))
         else setZones(zs => [{ id: 'z' + Date.now(), ...body, required_ppe: zonePpe, description: zoneDesc || null, created_at: '' }, ...zs])
@@ -136,7 +137,7 @@ export default function SettingsPage() {
   }
   async function deleteZone(id: string) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/zones/${id}`, { method: 'DELETE', token })
+      if (hasApiUrl() && token) await zoneApi.remove(token, id)
       setZones(zs => zs.filter(z => z.id !== id)); if (editingZoneId === id) beginCreateZone()
       toast.success('Zone deleted')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
@@ -169,8 +170,8 @@ export default function SettingsPage() {
     }
     try {
       if (hasApiUrl() && token) {
-        if (editingCamId) { const u = await apiRequest<CameraDto>(`/cameras/${editingCamId}`, { method: 'PUT', token, body }); setCameras(cs => cs.map(c => c.id === editingCamId ? u : c)) }
-        else { const c = await apiRequest<CameraDto>('/cameras', { method: 'POST', token, body }); setCameras(cs => [c, ...cs]) }
+        if (editingCamId) { const u = await cameraApi.update(token, editingCamId, body); setCameras(cs => cs.map(c => c.id === editingCamId ? u : c)) }
+        else { const c = await cameraApi.create(token, body); setCameras(cs => [c, ...cs]) }
       } else {
         const zone = zones.find(z => z.id === camZone)
         if (editingCamId) setCameras(cs => cs.map(c => c.id === editingCamId ? { ...c, ...body, zone_name: zone?.name ?? null, status: c.status } : c))
@@ -181,7 +182,7 @@ export default function SettingsPage() {
   }
   async function deleteCam(id: string) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/cameras/${id}`, { method: 'DELETE', token })
+      if (hasApiUrl() && token) await cameraApi.remove(token, id)
       setCameras(cs => cs.filter(c => c.id !== id)); toast.success('Camera removed')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
@@ -191,7 +192,7 @@ export default function SettingsPage() {
     setLoadingInvite(true)
     try {
       if (hasApiUrl() && token) {
-        const u = await apiRequest<ManagedUserDto>('/users', { method: 'POST', token, body: { full_name: inviteName, email: inviteEmail, role: inviteRole } })
+        const u = await userApi.invite(token, { full_name: inviteName, email: inviteEmail, role: inviteRole })
         setUsers(us => [u, ...us])
       } else {
         setUsers(us => [{ id: 'u' + Date.now(), full_name: inviteName, email: inviteEmail, role: inviteRole, is_active: true, force_password_change: true, created_at: new Date().toISOString() }, ...us])
@@ -202,7 +203,7 @@ export default function SettingsPage() {
   }
   async function toggleUserActive(u: ManagedUserDto) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/users/${u.id}`, { method: 'PUT', token, body: { is_active: !u.is_active } })
+      if (hasApiUrl() && token) await userApi.setActive(token, u.id, !u.is_active)
       setUsers(us => us.map(x => x.id === u.id ? { ...x, is_active: !u.is_active } : x))
       toast.success(u.is_active ? 'User deactivated' : 'User activated')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
@@ -215,8 +216,8 @@ export default function SettingsPage() {
     const body = { name: whName.trim(), url: whUrl.trim(), secret: whSecret.trim() || null, is_active: true }
     try {
       if (hasApiUrl() && token) {
-        if (editingWhId) { const u = await apiRequest<AlertWebhookDto>(`/webhooks/${editingWhId}`, { method: 'PATCH', token, body }); setWebhooks(ws => ws.map(w => w.id === editingWhId ? u : w)) }
-        else { const w = await apiRequest<AlertWebhookDto>('/webhooks', { method: 'POST', token, body }); setWebhooks(ws => [w, ...ws]) }
+        if (editingWhId) { const u = await webhookApi.patch(token, editingWhId, body); setWebhooks(ws => ws.map(w => w.id === editingWhId ? u : w)) }
+        else { const w = await webhookApi.create(token, body); setWebhooks(ws => [w, ...ws]) }
       } else {
         if (editingWhId) setWebhooks(ws => ws.map(w => w.id === editingWhId ? { ...w, ...body } : w))
         else setWebhooks(ws => [{ id: 'wh' + Date.now(), name: body.name, url: body.url, is_active: body.is_active, created_at: '' }, ...ws])
@@ -226,13 +227,13 @@ export default function SettingsPage() {
   }
   async function toggleWh(w: AlertWebhookDto) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/webhooks/${w.id}`, { method: 'PATCH', token, body: { is_active: !w.is_active } })
+      if (hasApiUrl() && token) await webhookApi.patch(token, w.id, { is_active: !w.is_active })
       setWebhooks(ws => ws.map(x => x.id === w.id ? { ...x, is_active: !w.is_active } : x))
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }
   async function deleteWh(id: string) {
     try {
-      if (hasApiUrl() && token) await apiRequest(`/webhooks/${id}`, { method: 'DELETE', token })
+      if (hasApiUrl() && token) await webhookApi.remove(token, id)
       setWebhooks(ws => ws.filter(w => w.id !== id)); toast.success('Webhook removed')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Failed') }
   }

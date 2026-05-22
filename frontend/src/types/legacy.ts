@@ -1,5 +1,12 @@
+/**
+ * Legacy demo/placeholder types (pre–shared/ migration).
+ * TODO: migrate each export to shared/dto or frontend/src/models/ — see CURSOR_REFACTOR_RULES.md Step 6.
+ */
+
+// TODO: migrate to shared/models/
 export type ViolationType = 'helmet_missing' | 'vest_missing' | 'gloves_missing'
 
+// TODO: migrate to shared/models/
 export interface Camera {
   id: string
   name: string
@@ -11,6 +18,7 @@ export interface Camera {
   lastSeen: string
 }
 
+// TODO: migrate to shared/models/
 export interface Worker {
   id: string
   name: string
@@ -21,6 +29,7 @@ export interface Worker {
   avatar: string
 }
 
+// TODO: migrate to shared/models/
 export interface Violation {
   id: string
   camera_id: string
@@ -35,6 +44,7 @@ export interface Violation {
   confidence: number
 }
 
+// TODO: migrate to shared/models/
 export interface DetectionResult {
   person: boolean
   helmet: boolean
@@ -43,6 +53,7 @@ export interface DetectionResult {
   confidence: number
 }
 
+// TODO: migrate to shared/models/
 export interface AnalyticsStat {
   day: string
   violations: number
@@ -52,6 +63,7 @@ export interface AnalyticsStat {
   compliance: number
 }
 
+// TODO: migrate to shared/models/
 export interface ZoneStat {
   zone: string
   workers: number

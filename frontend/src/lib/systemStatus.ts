@@ -1,4 +1,4 @@
-import { apiRequest } from './api'
+import { systemApi } from './api/system.api.js'
 
 export interface SystemStatus {
   db: { ok: boolean }
@@ -20,5 +20,5 @@ export interface SystemStatus {
 }
 
 export async function fetchSystemStatus(token: string): Promise<SystemStatus> {
-  return apiRequest<SystemStatus>('/system/status', { token })
+  return systemApi.status(token)
 }
