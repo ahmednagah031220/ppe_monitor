@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from models.base import Detection, PPEDetector
-from models.factory import build_detector, register, registered, unregister
+from detectors.base import Detection, PPEDetector
+from detectors.factory import build_detector, register, registered, unregister
 
 
 class StubDetector(PPEDetector):

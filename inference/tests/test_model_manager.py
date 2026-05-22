@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from models.base import Detection, PPEDetector
-from models.manager import ModelRegistry
+from detectors.base import Detection, PPEDetector
+from detectors.manager import ModelRegistry
 
 
 @dataclass
@@ -28,7 +28,7 @@ async def test_load_activate_and_rollback(monkeypatch: pytest.MonkeyPatch):
     async def _noop_validate(self, _detector):
         return
 
-    monkeypatch.setattr("models.manager.build_detector", lambda model_class, checkpoint: FakeDetector(f"{model_class}:{checkpoint}"))
+    monkeypatch.setattr("detectors.manager.build_detector", lambda model_class, checkpoint: FakeDetector(f"{model_class}:{checkpoint}"))
     monkeypatch.setattr(ModelRegistry, "_validate_detector", _noop_validate)
 
     registry = ModelRegistry()
@@ -51,7 +51,7 @@ async def test_acquire_keeps_inflight_refs(monkeypatch: pytest.MonkeyPatch):
     async def _noop_validate(self, _detector):
         return
 
-    monkeypatch.setattr("models.manager.build_detector", lambda model_class, checkpoint: FakeDetector(f"{model_class}:{checkpoint}"))
+    monkeypatch.setattr("detectors.manager.build_detector", lambda model_class, checkpoint: FakeDetector(f"{model_class}:{checkpoint}"))
     monkeypatch.setattr(ModelRegistry, "_validate_detector", _noop_validate)
 
     registry = ModelRegistry()

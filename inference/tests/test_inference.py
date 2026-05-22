@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 import pytest
-from models.base import Detection, PPE_CLASSES
+from detectors.base import Detection, PPE_CLASSES
 from core.compliance import check_compliance
 from core.annotator import annotate_frame, encode_jpeg
 

@@ -4,7 +4,7 @@ import os
 
 os.environ.setdefault("DETECTION_CONFIDENCE", "0.35")
 
-from models.ultralytics_detector import UltralyticsDetector
+from detectors.ultralytics_detector import UltralyticsDetector
 
 FRAME_SHAPE = (1080, 1920, 3)
 
