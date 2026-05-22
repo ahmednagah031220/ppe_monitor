@@ -1,10 +1,6 @@
 # PPE Monitor — Supabase (hosted Postgres) + optional local Redis / inference / ingestion / UI.
 #
-# Startup order (health gates):
-#   redis → backend (Supabase via DATABASE_URL) → inference → frontend
-#   ingestion → after redis + backend + inference are healthy
-#
-# Copy: cp .env.docker.example .env  and set secrets + INFERENCE_URL + BACKEND_URL + VITE_* build vars.
+# Copy: cp .env.docker.example .env  (set DATABASE_URL, JWT_SECRET, VITE_* , etc.)
 #
 # Usage:
 #   docker compose up --build
@@ -24,48 +20,15 @@ services:
 
   backend:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
     ports:
       - "${BACKEND_PUBLISH_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       PORT: "3000"
-      DATABASE_URL: ${DATABASE_URL:-}
-      POSTGRES_HOST: ${POSTGRES_HOST:-}
-      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
-      POSTGRES_USER: ${POSTGRES_USER:-}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-      POSTGRES_DB: ${POSTGRES_DB:-}
-      DATABASE_SSL: ${DATABASE_SSL:-}
-      DATABASE_SSL_REJECT_UNAUTHORIZED: ${DATABASE_SSL_REJECT_UNAUTHORIZED:-}
-      PG_POOL_MAX: ${PG_POOL_MAX:-15}
-      PG_IDLE_TIMEOUT_MS: ${PG_IDLE_TIMEOUT_MS:-30000}
-      JWT_SECRET: ${JWT_SECRET:-}
-      AUTH_JWT_EXPIRES_IN: ${AUTH_JWT_EXPIRES_IN:-7d}
-      AUTH_INVITE_EXPIRES_MINUTES: ${AUTH_INVITE_EXPIRES_MINUTES:-1440}
-      AUTH_PASSWORD_RESET_EXPIRES_MINUTES: ${AUTH_PASSWORD_RESET_EXPIRES_MINUTES:-30}
-      PPE_INTERNAL_API_SECRET: ${PPE_INTERNAL_API_SECRET:-}
-      PPE_INTERNAL_SERVICE_USER_ID: ${PPE_INTERNAL_SERVICE_USER_ID:-}
-      PPE_INTERNAL_SERVICE_EMAIL: ${PPE_INTERNAL_SERVICE_EMAIL:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080}
-      SWAGGER_SERVER_URL: ${SWAGGER_SERVER_URL:-http://localhost:3000/api}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
-      EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-}
-      EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-587}
-      EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
-      EMAIL_SMTP_PASS: ${EMAIL_SMTP_PASS:-}
-      EMAIL_FROM: ${EMAIL_FROM:-}
-      SUPABASE_SNAPSHOT_BUCKET: ${SUPABASE_SNAPSHOT_BUCKET:-snapshots}
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
-      SNAPSHOT_RETENTION_DAYS: ${SNAPSHOT_RETENTION_DAYS:-90}
-      SNAPSHOT_RETENTION_INTERVAL_MS: ${SNAPSHOT_RETENTION_INTERVAL_MS:-86400000}
-      SNAPSHOT_RETENTION_FIRST_RUN_MS: ${SNAPSHOT_RETENTION_FIRST_RUN_MS:-10000}
-      RATE_LIMIT_AUTH_WINDOW_MS: ${RATE_LIMIT_AUTH_WINDOW_MS:-900000}
-      RATE_LIMIT_AUTH_STRICT_MAX: ${RATE_LIMIT_AUTH_STRICT_MAX:-25}
-      RATE_LIMIT_AUTH_WRITE_MAX: ${RATE_LIMIT_AUTH_WRITE_MAX:-60}
-      INFERENCE_URL: ${INFERENCE_URL:-http://inference:8000}
+      INFERENCE_URL: http://inference:8000
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health"]
       interval: 8s
@@ -76,17 +39,11 @@ services:
   inference:
     build:
       context: ./inference
+    env_file: .env
     ports:
       - "${INFERENCE_PUBLISH_PORT:-8000}:8000"
     environment:
-      MODEL_CLASS: ${MODEL_CLASS:-ppe_custom}
-      MODEL_CHECKPOINT: ${MODEL_CHECKPOINT:-model.pt}
-      DETECTION_CONFIDENCE: ${DETECTION_CONFIDENCE:-0.35}
-      DEFAULT_REQUIRED_PPE: ${DEFAULT_REQUIRED_PPE:-helmet,vest}
-      INFERENCE_CORS_ORIGINS: ${INFERENCE_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
-      SUPABASE_SNAPSHOT_BUCKET: ${SUPABASE_SNAPSHOT_BUCKET:-snapshots}
+      INFERENCE_PORT: "8000"
     healthcheck:
       test:
         [
@@ -105,6 +62,7 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL}
         VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
         VITE_GOOGLE_GSI_SCRIPT_URL: ${VITE_GOOGLE_GSI_SCRIPT_URL}
+    env_file: .env
     ports:
       - "${FRONTEND_PUBLISH_PORT:-8080}:80"
     depends_on:
@@ -114,36 +72,12 @@ services:
   ingestion:
     build:
       context: ./ingestion
+    env_file: .env
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      INFERENCE_URL: ${INFERENCE_URL}
-      BACKEND_URL: ${BACKEND_URL}
-      PPE_INTERNAL_API_SECRET: ${PPE_INTERNAL_API_SECRET:-}
-      CAMERA_POLL_INTERVAL: ${CAMERA_POLL_INTERVAL:-30}
-      FRAME_QUEUE_NAME: ${FRAME_QUEUE_NAME:-frames}
-      RTSP_RECONNECT_DELAY: ${RTSP_RECONNECT_DELAY:-5}
-      RTSP_PROBE_TIMEOUT_SEC: ${RTSP_PROBE_TIMEOUT_SEC:-10}
-      RTSP_FRAME_TIMEOUT_SEC: ${RTSP_FRAME_TIMEOUT_SEC:-30}
-      RTSP_RECONNECT_MAX_DELAY_SEC: ${RTSP_RECONNECT_MAX_DELAY_SEC:-60}
-      CONNECTION_REPORT_DEBOUNCE_SEC: ${CONNECTION_REPORT_DEBOUNCE_SEC:-5}
-      WORKER_IDLE_POLL_SEC: ${WORKER_IDLE_POLL_SEC:-2}
-      DEFAULT_REQUIRED_PPE: ${DEFAULT_REQUIRED_PPE:-helmet,vest}
-      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
-      REDIS_BRPOP_TIMEOUT_SEC: ${REDIS_BRPOP_TIMEOUT_SEC:-2}
-      WORKER_ERROR_SLEEP_SEC: ${WORKER_ERROR_SLEEP_SEC:-1}
-      INFERENCE_REQUEST_TIMEOUT_SEC: ${INFERENCE_REQUEST_TIMEOUT_SEC:-15}
-      BACKEND_REPORT_TIMEOUT_SEC: ${BACKEND_REPORT_TIMEOUT_SEC:-5}
-      BACKEND_FETCH_TIMEOUT_SEC: ${BACKEND_FETCH_TIMEOUT_SEC:-5}
-      STREAM_GRACEFUL_SHUTDOWN_TIMEOUT_SEC: ${STREAM_GRACEFUL_SHUTDOWN_TIMEOUT_SEC:-3}
-      VIDEO_SOURCE: ${VIDEO_SOURCE:-file}
-      VIDEO_PATH: ${VIDEO_PATH:-/data/test.mp4}
-      RTSP_URL: ${RTSP_URL:-}
-      WEBCAM_INDEX: ${WEBCAM_INDEX:-0}
-      VIDEO_CAMERA_ID: ${VIDEO_CAMERA_ID:-local-video-source}
-      VIDEO_ZONE_ID: ${VIDEO_ZONE_ID:-}
-      STRICT_LIVE_MODE: ${STRICT_LIVE_MODE:-false}
+      INFERENCE_URL: http://inference:8000
+      BACKEND_URL: http://backend:3000/api
     depends_on:
       redis:
         condition: service_healthy
@@ -152,3 +86,13 @@ services:
       inference:
         condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import os,redis; redis.Redis(host=os.environ.get('REDIS_HOST','redis'), port=int(os.environ.get('REDIS_PORT','6379'))).ping()\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s

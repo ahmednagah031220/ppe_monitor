@@ -354,7 +354,14 @@ npm run migrate
 
 ## Docker
 
-See **`docker-compose.yml`** and **`docker/README.md`**. Compose wires Redis, backend, inference, ingestion, and optional frontend build. Copy **`.env.docker.example`** → `.env` at repo root for build args and URLs.
+See **`docker-compose.yml`** and **`docker/README.md`**. Compose wires Redis, backend, inference, ingestion, and frontend. Generate root **`.env`** from your real **`backend/.env`**:
+
+```bash
+./scripts/generate-docker-env.sh
+docker compose up --build -d
+```
+
+UI `http://localhost:8080` · API `http://localhost:3000/api`
 
 ---
 
@@ -385,6 +392,14 @@ When **no** configured active camera has `connection_status = connected`:
 3. Heartbeat meta includes `pipeline_idle: true`; **`GET /api/system/status`** sets `live_pipeline_ok=false` until a camera reconnects.
 
 File/webcam modes (`VIDEO_SOURCE=file|webcam`) keep the pipeline active for dev.
+
+### Offline video file analysis (dashboard)
+
+Route **`/video-analysis`** (navbar: **Video scan**) — separate from live **Cameras** / CCTV. Upload a clip in the browser or submit a path readable on the API host (`POST /api/video/analyze`). Both modes sample frames and call inference **`POST /detect`** with the same `DetectResponse` schema; results are shown in the UI without writing to the live violation ingestion path unless you wire that separately.
+
+Frontend: set **`VITE_INFERENCE_URL`** for browser upload mode (CORS). Backend path mode: **`VIDEO_ANALYZE_ALLOWED_ROOTS`** and **ffmpeg** on the API host.
+
+Progressive processing: upload mode posts each sampled frame to **`POST /api/video/process-frame`**; server path uses **`POST /api/video/analyze/stream`** (SSE). Violations are ingested via the same rules as ingestion (`backend/src/lib/violationIngest.ts` → internal **`POST /api/violations`**), so rows appear on the dashboard. Env: **`VIDEO_DETECT_TIMEOUT_MS`** (default 10s), **`VIDEO_DETECT_RETRIES`** (default 2), **`VIDEO_ANALYZE_MAX_FRAMES`** (default 600).
 
 ### Ingestion env (connectivity)
 
@@ -676,7 +691,7 @@ PATCH /api/violations/by-event/:event_id/media
 | `inference/core/env_util.py` | Shared `require_env` |
 | `inference/core/logger.py` | JSON + `err` |
 | `inference/core/events.py` | Zone / EventManager docs |
-| `inference/models/ultralytics_detector.py` | Confidence range |
+| `inference/detectors/ultralytics_detector.py` | Confidence range |
 | `frontend/src/config/runtimeEnv.ts` | `collectDevEnvIssues`, `logDevEnvHintsOnce` |
 | `frontend/src/main.tsx` | Dev hints |
 | `frontend/src/lib/api.ts`, `realtime.ts` | `runtimeEnv` |

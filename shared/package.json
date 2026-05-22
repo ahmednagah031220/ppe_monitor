@@ -1,0 +1,6 @@
+{
+  "name": "@ppe-monitor/shared",
+  "private": true,
+  "type": "module",
+  "description": "Cross-service DTOs, events, and errors (compiled by backend tsc into dist/shared)."
+}

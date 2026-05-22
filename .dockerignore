@@ -1,0 +1,16 @@
+# Used when service build context is repository root (backend).
+.git
+.cursor
+graphify-out
+.run
+**/.env
+!/.env.docker.example
+**/node_modules
+**/.venv
+**/__pycache__
+*.pyc
+frontend/dist
+backend/dist
+**/*.log
+agent-transcripts
+terminals

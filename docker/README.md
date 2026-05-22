@@ -21,11 +21,21 @@ Compose file: **`docker-compose.yml`** in the repository root.
 
 ## Configure
 
+**Recommended** (reuses secrets from `backend/.env` and applies Docker overrides):
+
 ```bash
-cp .env.docker.example .env
+# Fill backend/.env first (Supabase POSTGRES_* or DATABASE_URL, JWT_SECRET, PPE_INTERNAL_API_SECRET)
+./scripts/generate-docker-env.sh
 ```
 
-Edit **`.env`**:
+Manual alternative:
+
+```bash
+cp .env.docker.example .env
+# fill DATABASE_URL, JWT_SECRET, PPE_INTERNAL_API_SECRET, VITE_* …
+```
+
+Edit **`.env`** (if not using `generate-docker-env.sh`):
 
 1. **`DATABASE_URL`** — Supabase **Settings → Database → Connection string (URI)**.  
    Prefer **connection pooling** limits appropriate to your Supabase plan; set **`PG_POOL_MAX`** accordingly (defaults to 15).
