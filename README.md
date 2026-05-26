@@ -35,7 +35,6 @@ Production-oriented **personal protective equipment (PPE) monitoring** stack: RT
 27. [Roadmap](#future-improvements)  
 28. [Assumptions (documentation)](#assumptions-made-in-this-documentation)  
 29. [Operator runbook (short)](#operator-runbook-short)  
-30. [Repository hygiene notes](#repository-hygiene-notes)
 
 ---
 
@@ -591,7 +590,6 @@ PATCH /api/violations/by-event/:event_id/media
 - Explicit **`violation_state`** enum + migration.  
 - Central **config module** (typed) per service; optional **Zod** / **pydantic-settings** everywhere.  
 - **Prometheus** metrics + trace IDs across ingestion ↔ inference ↔ backend.  
-- **E2E** tests with Testcontainers (Postgres + Redis).  
 - **Embedding**-based re-ID plugin behind feature flag.
 
 ---
@@ -615,29 +613,6 @@ PATCH /api/violations/by-event/:event_id/media
 **Migrations**
 
 - Apply via backend startup or `backend` migrate script; new installs must run through **`0007_violation_active_incident.sql`** before relying on `last_seen_at` / anchor dedupe.
-
----
-
-## Repository hygiene notes
-
-### SAFE-TO-REMOVE (this audit)
-
-| Candidate | Status |
-|-----------|--------|
-| `asyncio-mqtt` (ingestion requirements) | **Removed** — unused import. |
-| `ingestion/logging_config.py` | **Removed earlier** — duplicate logger. |
-| `scripts/perf/*`, `scripts/test_e2e.sh`, `inference/test_*.py` (non-pytest) | **Keep until confirmed** — may be local demos. |
-| Duplicate DTOs (`shared/dto.ts` vs `frontend/src/types`) | **Do not delete yet** — refactor with import rewiring. |
-
-**Removed in recent passes (safe)**
-
-- **`ingestion/logging_config.py`** — duplicate of `utils/logger.py` (imports consolidated).  
-- **`asyncio-mqtt`** from **`ingestion/requirements.txt`** — no code imported it (was a placeholder).
-
-**Reviewed but not deleted (ambiguous / operator tooling)**
-
-- **`inference/cameraStream.py`**, **`inference/test_camera.py`**, **`scripts/perf/*.py`**, **`scripts/test_e2e.sh`** — local utilities; confirm your team does not rely on them before removal.  
-- **`shared/dto.ts` vs `frontend/src/types`** — overlap called out under [Known limitations](#known-limitations); consolidation is a separate refactor.
 
 ---
 
@@ -665,35 +640,3 @@ PATCH /api/violations/by-event/:event_id/media
 ```
 
 ---
-
-## Documentation added / updated (this pass)
-
-| Artifact | Description |
-|----------|-------------|
-| `README.md` | Dedupe debug workflow, topology, SAFE-TO-REMOVE table, config pointers |
-| `backend/src/config/violationEnv.ts` | Typed violation/dedupe env getters |
-| `backend/src/config/runtime.ts` | `inferenceServiceUrl()` |
-| `backend/src/config/validateEnv.ts` | Bounds + merge-single startup warn |
-| `backend/src/lib/logger.ts` | JSON lines + `serializeError` |
-| `backend/src/app.ts` | Request id middleware; `/api/health` includes `service`, `uptime_sec` |
-| `backend/src/controllers/violationController.ts` | `violationLogDedupeEnabled`, multi-open + merge-single warn, no-zone doc |
-| `backend/src/controllers/systemController.ts` | Uses `inferenceServiceUrl` |
-| `backend/src/middleware/requestId.ts` | `X-Request-Id` |
-| `backend/src/types/express-augment.d.ts` | `Request.requestId` |
-| `backend/src/services/violationDedupe.ts` | Re-exports env; dedupe docstrings |
-| `backend/src/services/violationPresence.ts` | Auto-resolve + transaction-order docs |
-| `ingestion/config/settings.py` | `ingestion_log_backend_dedupe` + existing bounds |
-| `ingestion/workers/inference_worker.py` | Uses `settings.ingestion_log_backend_dedupe` |
-| `ingestion/utils/logger.py` | JSON + `log_with_fields` |
-| `ingestion/requirements.txt` | Removed `asyncio-mqtt` |
-| `inference/core/recording_env.py` | `EVENT_*` / recording env load |
-| `inference/api/main.py` | Imports `recording_env` |
-| `inference/core/env_util.py` | Shared `require_env` |
-| `inference/core/logger.py` | JSON + `err` |
-| `inference/core/events.py` | Zone / EventManager docs |
-| `inference/detectors/ultralytics_detector.py` | Confidence range |
-| `frontend/src/config/runtimeEnv.ts` | `collectDevEnvIssues`, `logDevEnvHintsOnce` |
-| `frontend/src/main.tsx` | Dev hints |
-| `frontend/src/lib/api.ts`, `realtime.ts` | `runtimeEnv` |
-
-**No git commits, pushes, stashes, or history rewrites were performed** (per your instructions).
